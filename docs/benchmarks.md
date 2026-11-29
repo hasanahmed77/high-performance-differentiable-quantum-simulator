@@ -180,4 +180,43 @@ machine itself ran slower; the first run was in the evening, this one overnight.
 the table above, are unaffected, but numbers from different days shouldn't be compared until the machine's
 state (its power mode, CPU clock and temperature) is recorded and held steady.
 
-The GPU comparisons, with `lightning.gpu` and Qiskit Aer on the GPU, are run by hand and come next.
+## Against the other simulators (2026-11-29, GPU)
+
+The RTX 4060 (8 GB, driver 610.88), in the same image, at commit `76833b3` plus this change's runner code, with
+`pennylane-lightning-gpu` 0.45.0 (cuStateVec 1.6) and `qiskit-aer-gpu` 0.18.4. The GPU libraries need NVIDIA's
+cuQuantum, which isn't in the lockfile, so they were installed by hand in a throwaway environment on the GPU
+workstation and run by hand (ADR-0007 D5); the GPU is never reachable from CI. The full numbers are in
+`benchmarks/results/2026-11-29-gpu-complex128.json` and `2026-11-29-gpu-complex64.json`.
+
+| Benchmark | Qubits | ketjet, complex64, ms | `lightning.gpu` | Aer GPU | ketjet, complex128, ms | `lightning.gpu` | Aer GPU |
+|---|---|---|---|---|---|---|---|
+| `gate-h` | 20 | 48.9 | 69.8: ketjet **1.4x faster** | 13.9: ketjet 3.5x slower | 1,005 | 86.0: ketjet 11.7x slower | 20.4: ketjet **49x slower** |
+| `gate-rz` | 20 | 6.7 | 71.5: ketjet **10.7x faster** | 19.7: ketjet **3.0x faster** | 106 | 82.2: ketjet 1.3x slower | 24.9: ketjet 4.2x slower |
+| `gate-cnot` | 20 | 17.9 | 63.5: ketjet **3.6x faster** | 13.4: ketjet 1.3x slower | 314 | 72.8: ketjet 4.3x slower | 21.2: ketjet 14.8x slower |
+| `qft` | 20 | 19.3 | 75.0: ketjet **3.9x faster** | 35.5: ketjet **1.8x faster** | 237 | 89.8: ketjet 2.6x slower | 36.1: ketjet 6.6x slower |
+| `random` | 20 | 37.5 | 74.5: ketjet **2.0x faster** | 31.4: ketjet 1.2x slower | 722 | 91.8: ketjet 7.9x slower | 34.2: ketjet 21x slower |
+| `vqe-grad` | 20 | 106.7 | 121.8: ketjet **1.1x faster** | no gradients | 1,165 | 222.1: ketjet 5.2x slower | no gradients |
+| `qml-batch` | 16 | 143.6 | 816.4: ketjet **5.7x faster** | no gradients | 557 | 884.7: ketjet **1.6x faster** | no gradients |
+
+What it shows:
+
+- **In complex64, ketjet's JAX backend holds its own on the GPU.** At the largest sizes it is clearly slower in
+  only 3 of 12 comparisons, all against Aer (1.2 to 3.5 times), and in 3 of 59 across all sizes. It is faster
+  than `lightning.gpu` everywhere.
+- **In complex128 it loses almost everywhere,** in 11 of 12 at the largest sizes, by up to 49 times. The RTX 4060
+  runs double precision at a small fraction of its single-precision rate, and ketjet's XLA kernels feel that far
+  more than the libraries' hand-written ones: ketjet's own times grow 4 to 20 times from complex64 to
+  complex128, the libraries' by less than 2. This is the same gap as in the GPU capacity numbers below, and it's
+  the CUDA backend's job (Sprints 12–13).
+- **`lightning.gpu` costs about 50 ms a call, whatever the size.** Even at 4 qubits it takes 50 to 60 ms, so up
+  to 20 qubits its times mostly measure that overhead, and ketjet beats it by 15 to 45 times on small circuits.
+  Aer's overhead is 2 to 7 ms.
+- **Aer's lead on gate layers is again gate fusion,** as on the CPU: `gate-h`'s cancelling Hadamards cost it
+  almost nothing.
+- **Fairness:** the libraries' calls return the state (or gradient) to host memory, because that's what their
+  APIs give; ketjet's stays on the GPU. At 20 qubits that copy is 8 to 16 MB, about a millisecond, which doesn't
+  change any of the comparisons above.
+
+**Noise.** The median spread between the three processes was 2.9% in complex128. 45 of the complex128 cases and
+54 of the complex64 ones are marked `dispatch_bound` (under the dispatch threshold), mostly the small sizes,
+where the numbers measure call overhead rather than simulation.
