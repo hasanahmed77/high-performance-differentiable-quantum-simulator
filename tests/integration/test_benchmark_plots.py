@@ -12,6 +12,8 @@ import pytest
 pytest.importorskip("matplotlib")
 
 from benchmarks import plots
+from benchmarks.cases import KETJET_RUNNERS
+from benchmarks.libraries import device_of
 from benchmarks.run import ROOT
 
 
@@ -81,7 +83,11 @@ def test_the_committed_figures_match_the_committed_results() -> None:
     assert plots.main(["--check"]) == 0
 
 
-def test_every_runner_has_its_own_colour_marker_and_line() -> None:
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_every_runner_in_a_figure_has_its_own_colour_and_marker(device: str) -> None:
+    """A figure is one device, so only runners that can share a device need different styles."""
     assert set(plots.STYLE) == set(plots.RUNNER_ORDER)
-    assert len({colour for colour, _, _ in plots.STYLE.values()}) == len(plots.STYLE)
-    assert len({marker for _, marker, _ in plots.STYLE.values()}) == len(plots.STYLE)
+    together = [r for r in plots.STYLE if r in KETJET_RUNNERS or device_of(r) == device]
+    assert len({plots.STYLE[r][0] for r in together}) == len(together)
+    assert len({plots.STYLE[r][1] for r in together}) == len(together)
+    assert len(set(plots.STYLE.values())) == len(plots.STYLE)

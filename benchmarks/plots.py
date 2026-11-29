@@ -59,6 +59,10 @@ STYLE: Final[dict[str, tuple[str, str, str]]] = {
     "pennylane-lightning": ("#e87ba4", "^", "--"),
     "qiskit-aer": ("#008300", "P", "--"),
     "qulacs": ("#6250d6", "X", "--"),
+    # The GPU libraries never share a figure with their CPU builds (each figure is one device), so
+    # they keep their CPU build's colour and marker, dotted.
+    "pennylane-lightning-gpu": ("#e87ba4", "^", ":"),
+    "qiskit-aer-gpu": ("#008300", "P", ":"),
 }
 """Every runner's colour, marker and line style."""
 
