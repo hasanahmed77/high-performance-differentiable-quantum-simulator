@@ -7,6 +7,8 @@ repos:
       - id: check-toml
       - id: end-of-file-fixer
       - id: trailing-whitespace
+        # The figures are matplotlib's output byte for byte, so plots --check can compare them (QS-1104).
+        exclude: ^docs/assets/benchmarks/.*\.svg$
       - id: check-merge-conflict
       - id: check-added-large-files
         args: ["--maxkb=500"]
