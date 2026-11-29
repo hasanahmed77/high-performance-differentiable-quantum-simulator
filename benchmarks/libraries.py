@@ -19,11 +19,19 @@ Runners:
     benchmarks only.
 ``qulacs``
     Qulacs, with its ``backprop`` for gradients. Qulacs has complex128 only.
+``pennylane-lightning-gpu``
+    ``lightning.gpu``, PennyLane's simulator on NVIDIA's cuStateVec, as ``pennylane-lightning``.
+``qiskit-aer-gpu``
+    Qiskit Aer's statevector simulator on the GPU (``device="GPU"``), as ``qiskit-aer``.
+
+The GPU runners need NVIDIA's cuQuantum libraries, which aren't in the lockfile: they're installed
+by hand in a throwaway environment on the GPU workstation (ADR-0007 D5).
 
 Each library is used as its documentation shows, with its default options and all cores, and
 its circuit is built outside the timer.
 """
 
+import importlib.metadata
 import importlib.util
 from collections.abc import Callable
 from typing import Any, Final
@@ -35,18 +43,30 @@ from benchmarks.circuits import Spec
 from ketjet.observables import Observable, Pauli, Prod, Sum
 from ketjet.operations import Operation, Parameter
 
-LIBRARY_RUNNERS: Final = ("pennylane-default", "pennylane-lightning", "qiskit-aer", "qulacs")
+LIBRARY_RUNNERS: Final = (
+    "pennylane-default",
+    "pennylane-lightning",
+    "qiskit-aer",
+    "qulacs",
+    "pennylane-lightning-gpu",
+    "qiskit-aer-gpu",
+)
 """The other simulators' runners, in the order of the results tables."""
+
+GPU_RUNNERS: Final = frozenset({"pennylane-lightning-gpu", "qiskit-aer-gpu"})
+"""The library runners that run on the GPU; the others run on the CPU."""
 
 PRECISIONS: Final[dict[str, frozenset[str]]] = {
     "pennylane-default": frozenset({"complex128"}),
     "pennylane-lightning": frozenset({"complex128", "complex64"}),
     "qiskit-aer": frozenset({"complex128", "complex64"}),
     "qulacs": frozenset({"complex128"}),
+    "pennylane-lightning-gpu": frozenset({"complex128", "complex64"}),
+    "qiskit-aer-gpu": frozenset({"complex128", "complex64"}),
 }
 """The precisions each library can run in."""
 
-STATE_ONLY: Final = frozenset({"qiskit-aer"})
+STATE_ONLY: Final = frozenset({"qiskit-aer", "qiskit-aer-gpu"})
 """Runners without gradients of their own."""
 
 PACKAGES: Final[dict[str, str]] = {
@@ -56,16 +76,30 @@ PACKAGES: Final[dict[str, str]] = {
     "pennylane-lightning": "pennylane_lightning.lightning_qubit_ops",
     "qiskit-aer": "qiskit_aer",
     "qulacs": "qulacs",
+    "pennylane-lightning-gpu": "pennylane_lightning.lightning_gpu_ops",
+    "qiskit-aer-gpu": "qiskit_aer",
 }
 """The module each runner needs."""
+
+
+def device_of(runner: str) -> str:
+    """Return the device a library runner runs on: ``"gpu"`` or ``"cpu"``."""
+    return "gpu" if runner in GPU_RUNNERS else "cpu"
 
 
 def installed(runner: str) -> bool:
     """Return whether ``runner``'s library is installed and usable."""
     try:
-        return importlib.util.find_spec(PACKAGES[runner]) is not None
+        found = importlib.util.find_spec(PACKAGES[runner]) is not None
     except ModuleNotFoundError:  # a parent package is missing
         return False
+    if found and runner == "qiskit-aer-gpu":
+        # qiskit-aer-gpu installs the same module as qiskit-aer, built with CUDA.
+        try:
+            importlib.metadata.version("qiskit-aer-gpu")
+        except importlib.metadata.PackageNotFoundError:
+            return False
+    return found
 
 
 class UnsupportedGateError(NotImplementedError):
@@ -147,8 +181,9 @@ def _pennylane(runner: str, benchmark: str, spec: Spec, precision: str) -> Calla
     from pennylane import numpy as pnp  # noqa: PLC0415
 
     n = spec.circuit.n_wires
-    if runner == "pennylane-lightning":
-        device = qml.device("lightning.qubit", wires=n, c_dtype=np.dtype(precision).type)
+    if runner in ("pennylane-lightning", "pennylane-lightning-gpu"):
+        name = "lightning.gpu" if runner in GPU_RUNNERS else "lightning.qubit"
+        device = qml.device(name, wires=n, c_dtype=np.dtype(precision).type)
         diff_method = "adjoint"
     else:
         device = qml.device("default.qubit", wires=n)
@@ -181,7 +216,7 @@ def _pennylane(runner: str, benchmark: str, spec: Spec, precision: str) -> Calla
     inputs = pnp.array(spec.inputs, requires_grad=False)
     # default.qubit's broadcasting fails under autograd from 12 qubits ("shape-mismatch for sum"
     # in PennyLane 0.45.1), so it loops over the batch, as ketjet's NumPy runner and Qulacs do.
-    broadcast = runner == "pennylane-lightning"
+    broadcast = runner != "pennylane-default"
 
     def angle(xs: Any, w: Any, p: float | Parameter) -> Any:
         if not isinstance(p, Parameter):
@@ -210,7 +245,7 @@ def _pennylane(runner: str, benchmark: str, spec: Spec, precision: str) -> Calla
 # --------------------------------------------------------------------------- Qiskit Aer
 
 
-def _qiskit(spec: Spec, precision: str) -> Callable[[], Any]:
+def _qiskit(spec: Spec, precision: str, device: str) -> Callable[[], Any]:
     from qiskit import QuantumCircuit  # noqa: PLC0415
     from qiskit_aer import AerSimulator  # noqa: PLC0415
 
@@ -244,7 +279,9 @@ def _qiskit(spec: Spec, precision: str) -> Callable[[], Any]:
         getattr(circuit, method)(*angles, *wires)
     circuit.save_statevector()  # added to QuantumCircuit by qiskit_aer
     simulator = AerSimulator(
-        method="statevector", precision="double" if precision == "complex128" else "single"
+        method="statevector",
+        device=device.upper(),
+        precision="double" if precision == "complex128" else "single",
     )
     # Not transpiled: Aer runs these gates natively, and Qiskit's default transpiler removes the
     # QFT's final SWAPs and permutes the returned state instead, which gives a different state.
@@ -344,17 +381,23 @@ def _qulacs(benchmark: str, spec: Spec) -> Callable[[], Any]:
 # --------------------------------------------------------------------------- dispatch
 
 
-def supports(runner: str, benchmark: str, precision: str, gradient: bool) -> bool:
-    """Return whether ``runner`` can run ``benchmark`` in ``precision``."""
-    return precision in PRECISIONS[runner] and not (gradient and runner in STATE_ONLY)
+def supports(
+    runner: str, benchmark: str, precision: str, gradient: bool, device: str = "cpu"
+) -> bool:
+    """Return whether ``runner`` can run ``benchmark`` in ``precision`` on ``device``."""
+    return (
+        device == device_of(runner)
+        and precision in PRECISIONS[runner]
+        and not (gradient and runner in STATE_ONLY)
+    )
 
 
 def prepare_library(runner: str, benchmark: str, spec: Spec, precision: str) -> Callable[[], Any]:
     """Return the call that runs ``spec`` with ``runner``'s library, built outside the timer."""
-    if runner in ("pennylane-default", "pennylane-lightning"):
+    if runner in ("pennylane-default", "pennylane-lightning", "pennylane-lightning-gpu"):
         return _pennylane(runner, benchmark, spec, precision)
-    if runner == "qiskit-aer":
-        return _qiskit(spec, precision)
+    if runner in ("qiskit-aer", "qiskit-aer-gpu"):
+        return _qiskit(spec, precision, device_of(runner))
     if runner == "qulacs":
         return _qulacs(benchmark, spec)
     raise ValueError(f"Unknown library runner {runner!r}.")
@@ -382,5 +425,18 @@ def library_options(runner: str, precision: str) -> dict[str, Any]:
             "transpiled": False,
         },
         "qulacs": {"gradient": "ParametricQuantumCircuit.backprop", "batch": "Python loop"},
+        "pennylane-lightning-gpu": {
+            "device": "lightning.gpu",
+            "interface": "autograd",
+            "diff_method": "adjoint",
+            "c_dtype": precision,
+            "batch": "parameter broadcasting",
+        },
+        "qiskit-aer-gpu": {
+            "method": "statevector",
+            "device": "GPU",
+            "precision": "double" if precision == "complex128" else "single",
+            "transpiled": False,
+        },
     }
     return options[runner]

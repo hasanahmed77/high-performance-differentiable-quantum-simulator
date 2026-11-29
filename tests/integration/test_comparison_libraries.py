@@ -63,7 +63,10 @@ def test_which_cases_each_library_runs() -> None:
         "pennylane-lightning",
         "qiskit-aer",
     }
-    assert cases(runners=LIBRARY_RUNNERS, device="gpu") == []
+    assert {c.runner for c in cases(runners=LIBRARY_RUNNERS, device="gpu")} == {
+        "pennylane-lightning-gpu",
+        "qiskit-aer-gpu",
+    }
     assert supports("qulacs", "vqe-grad", "complex128", gradient=True)
     assert not supports("qulacs", "qft", "complex64", gradient=False)
 
@@ -71,6 +74,8 @@ def test_which_cases_each_library_runs() -> None:
 def test_a_library_case_refuses_the_gpu() -> None:
     with pytest.raises(RuntimeError, match="CPU only"):
         prepare(Case("qft", "qulacs", 3, device="gpu"))
+    with pytest.raises(RuntimeError, match="GPU only"):
+        prepare(Case("qft", "qiskit-aer-gpu", 3))
 
 
 def test_pauli_terms() -> None:
@@ -96,3 +101,16 @@ def test_an_unknown_gate_is_refused_not_mistranslated(runner: str) -> None:
     spec = Spec(Circuit(3, [ops.Toffoli(0, 1, 2)]), np.zeros(0))
     with pytest.raises(UnsupportedGateError):
         prepare_library(runner, "gate-h", spec, "complex128")()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("precision", ["complex128", "complex64"])
+@pytest.mark.parametrize(
+    "case",
+    cases(runners=LIBRARY_RUNNERS, sizes=[3, 4], device="gpu"),
+    ids=lambda c: c.id,
+)
+def test_every_gpu_library_matches_the_oracle(case: Case, precision: str) -> None:
+    """Run by hand on the GPU workstation, with the GPU libraries installed (ADR-0007 D5)."""
+    _skip_if_missing(case)
+    run_case(Case(case.benchmark, case.runner, case.n_qubits, "gpu", precision), harness.SMOKE)

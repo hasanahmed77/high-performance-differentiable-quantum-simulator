@@ -72,7 +72,13 @@ def test_a_wrong_answer_is_refused() -> None:
 def test_case_selection() -> None:
     every = cases()
     assert {c.benchmark for c in every if c.runner == "ketjet-jax-adjoint"} == GRADIENT_BENCHMARKS
-    assert {c.runner for c in cases(device="gpu")} == {"ketjet-jax", "ketjet-jax-adjoint"}
+    gpu_runners = {c.runner for c in cases(device="gpu")}
+    assert gpu_runners == {
+        "ketjet-jax",
+        "ketjet-jax-adjoint",
+        "pennylane-lightning-gpu",
+        "qiskit-aer-gpu",
+    }
     assert len({c.id for c in every}) == len(every)
     with pytest.raises(ValueError, match="Unknown benchmark"):
         cases(["nope"])

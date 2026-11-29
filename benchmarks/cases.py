@@ -11,8 +11,8 @@ oracle in complex128 (ADR-0008 D1). Runners:
 ``ketjet-jax-adjoint``
     As ``ketjet-jax``, with ``diff_method="adjoint"``; gradient benchmarks only.
 
-The other simulators' runners (QS-1103) are in :mod:`benchmarks.libraries`. They run on the CPU,
-in the precisions each library has.
+The other simulators' runners (QS-1103) are in :mod:`benchmarks.libraries`. Each runs on the CPU
+or the GPU, in the precisions its library has.
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -24,7 +24,13 @@ import numpy.typing as npt
 from tests.tolerances import Tolerance, tolerance_for  # one source of tolerances (§6.3)
 
 from benchmarks.circuits import BENCHMARKS, GRADIENT_BENCHMARKS, QML_BATCH, Spec
-from benchmarks.libraries import LIBRARY_RUNNERS, library_options, prepare_library, supports
+from benchmarks.libraries import (
+    LIBRARY_RUNNERS,
+    device_of,
+    library_options,
+    prepare_library,
+    supports,
+)
 from ketjet import gradients
 
 KETJET_RUNNERS: Final = ("ketjet-numpy", "ketjet-jax", "ketjet-jax-adjoint")
@@ -84,7 +90,7 @@ def cases(
     """Every case of a run: ``sizes`` overrides :data:`SIZES` for every benchmark.
 
     The adjoint runner is used only for gradient benchmarks, and the GPU only by JAX runners.
-    Other libraries run where :func:`benchmarks.libraries.supports` says they can, on the CPU.
+    Other libraries run where :func:`benchmarks.libraries.supports` says they can.
     """
     chosen_runners = tuple(runners)
     for name in (*chosen_runners, device, precision):
@@ -98,10 +104,12 @@ def cases(
         for runner in chosen_runners:
             if runner == "ketjet-jax-adjoint" and benchmark not in GRADIENT_BENCHMARKS:
                 continue
-            if device == "gpu" and runner not in JAX_RUNNERS:
+            if device == "gpu" and runner not in JAX_RUNNERS and runner not in LIBRARY_RUNNERS:
                 continue
             gradient = benchmark in GRADIENT_BENCHMARKS
-            if runner in LIBRARY_RUNNERS and not supports(runner, benchmark, precision, gradient):
+            if runner in LIBRARY_RUNNERS and not supports(
+                runner, benchmark, precision, gradient, device
+            ):
                 continue
             result.extend(
                 Case(benchmark, runner, n, device, precision)
@@ -231,8 +239,9 @@ def prepare(case: Case) -> Prepared:
         "batch": QML_BATCH if case.benchmark == "qml-batch" else None,
     }
     if case.runner in LIBRARY_RUNNERS:
-        if case.device != "cpu":
-            raise RuntimeError(f"{case.id}: the other libraries run on the CPU only (QS-1103).")
+        if case.device != device_of(case.runner):
+            where = device_of(case.runner).upper()
+            raise RuntimeError(f"{case.id}: {case.runner} runs on the {where} only (QS-1103).")
         call = prepare_library(case.runner, case.benchmark, spec, case.precision)
         info["options"] = library_options(case.runner, case.precision)
     elif case.runner in JAX_RUNNERS:
