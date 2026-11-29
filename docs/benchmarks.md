@@ -230,6 +230,14 @@ workstation and run by hand (ADR-0007 D5); the GPU is never reachable from CI. T
 | `vqe-grad` | 20 | 106.7 | 121.8: ketjet **1.1x faster** | no gradients | 1,165 | 222.1: ketjet 5.2x slower | no gradients |
 | `qml-batch` | 16 | 143.6 | 816.4: ketjet **5.7x faster** | no gradients | 557 | 884.7: ketjet **1.6x faster** | no gradients |
 
+![Each library's time over ketjet's, 2026-11-29, GPU, complex64](assets/benchmarks/2026-11-29-gpu-complex64-speedup.svg)
+
+![Each library's time over ketjet's, 2026-11-29, GPU, complex128](assets/benchmarks/2026-11-29-gpu-complex128-speedup.svg)
+
+![Steady-state time against qubits, 2026-11-29, GPU, complex64](assets/benchmarks/2026-11-29-gpu-complex64-time.svg)
+
+![Gradient time by method, 2026-11-29, GPU, complex64](assets/benchmarks/2026-11-29-gpu-complex64-gradients.svg)
+
 What it shows:
 
 - **In complex64, ketjet's JAX backend holds its own on the GPU.** At the largest sizes it is clearly slower in

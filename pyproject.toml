@@ -175,9 +175,12 @@ module = ["hypothesis.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-# The comparison libraries (the bench group, QS-1103) are typed as Any, whether or not they're
-# installed, so mypy gives the same answer in CI, which doesn't install them.
-module = ["qiskit", "qiskit.*", "qiskit_aer", "qiskit_aer.*", "qulacs", "qulacs.*"]
+# The bench group (the comparison libraries, QS-1103, and matplotlib, QS-1104) is typed as Any,
+# whether or not it's installed, so mypy gives the same answer in CI, which doesn't install it.
+module = [
+    "qiskit", "qiskit.*", "qiskit_aer", "qiskit_aer.*", "qulacs", "qulacs.*",
+    "matplotlib", "matplotlib.*",
+]
 follow_imports = "skip"
 ignore_missing_imports = true
 
