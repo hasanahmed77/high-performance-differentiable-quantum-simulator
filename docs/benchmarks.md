@@ -115,7 +115,7 @@ qubits.
   commit. The runner's own speed cancels out.
 - **A slowdown of more than 10% is rerun once,** and if it's still there, an issue labelled `perf-regression`
   is opened with asv's comparison. The threshold drops to 5% if the runners turn out quiet enough (ADR-0008 D7).
-- **The dashboard** is on this site at [/benchmarks/dashboard/](dashboard/), once the first
+- **The dashboard** is on this site at [/benchmarks/dashboard/](https://hasanahmed77.github.io/high-performance-differentiable-quantum-simulator/benchmarks/dashboard/), once the first
   nightly run has published it. Its history comes from hosted runners, whose machines vary from night to night,
   so a step in its lines isn't a regression by itself: regressions are judged within one job.
 - **Every pull request** runs each asv benchmark once, so a broken one fails CI and not the nightly run.
