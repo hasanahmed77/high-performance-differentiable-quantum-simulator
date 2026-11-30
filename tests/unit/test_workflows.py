@@ -75,3 +75,16 @@ def test_the_nightly_builds_only_ketjet_and_never_calls_a_build_failure_a_regres
     )
     assert "set -o pipefail" in compare["run"]
     assert 'grep -q "Failed to build the project"' in compare["run"]
+
+
+def test_only_unstarted_ci_jobs_are_retried_and_at_most_twice() -> None:
+    """The PO's decision of 2026-11-30: retry jobs GitHub never started, never real failures."""
+    retry = _load("retry-unstarted.yml")
+    assert retry["on"] == {"workflow_run": {"workflows": ["CI"], "types": ["completed"]}}
+    assert retry["permissions"] == {"contents": "read"}
+    job = retry["jobs"]["retry"]
+    assert job["permissions"] == {"actions": "write"}
+    assert "run_attempt < 3" in job["if"]
+    step = job["steps"][0]
+    assert "(.steps // []) | length > 0" in step["env"]["FILTER"]
+    assert '[ "$started" -ne 0 ]' in step["run"]

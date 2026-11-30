@@ -91,8 +91,9 @@ compilation or batching closes the gap.
 1. ~~**Approve this plan**~~: done, by merging it.
 2. ~~**Let the nightly asv job write to the repository**~~: done, with #167.
 3. ~~**Approve the GPU download**~~: done; the GPU comparisons are #163.
-4. **Still open: should CI automatically retry jobs that GitHub never started?** It happened again on
-   2026-11-30: #168's macOS py3.14 job was cancelled twice with "not acquired by Runner", before running a test.
+4. ~~**Should CI automatically retry jobs that GitHub never started?**~~ Yes (2026-11-30). It happened three
+   times that day, to #168 and #169: macOS jobs cancelled with "not acquired by Runner" before running a test.
+   `retry-unstarted.yml` now reruns them, at most twice per run, and never a job that ran and failed.
 5. ~~**Approve Dependabot's #156**~~: done, merged.
 6. **New: the 9% slower rerun.** The 2026-11-26 rerun of the 2026-11-24 cases was 9% slower with no code
    change, which fails ADR-0008's 5% check (see `docs/benchmarks.md`). Numbers from different days can't be
