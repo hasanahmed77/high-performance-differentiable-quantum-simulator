@@ -57,3 +57,21 @@ def test_every_pull_request_runs_the_asv_benchmarks_once() -> None:
     steps = ci["jobs"]["comparisons"]["steps"]
     assert any("asv run --python=same --quick" in s.get("run", "") for s in steps)
     assert "comparisons" in ci["jobs"]["ci-success"]["needs"]
+
+
+def test_the_nightly_builds_only_ketjet_and_never_calls_a_build_failure_a_regression() -> None:
+    """Found by the QS-1105 acceptance run: asv's default build left every dependency's wheel
+    beside ketjet's, failed with "multiple wheels", and exited with 1 as for a regression."""
+    import json  # noqa: PLC0415
+
+    conf = json.loads((WORKFLOWS.parents[1] / "asv.conf.json").read_text(encoding="utf-8"))
+    assert conf["build_command"] == [
+        "python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}"
+    ]
+    compare = next(
+        s
+        for s in _load("nightly-benchmarks.yml")["jobs"]["regressions"]["steps"]
+        if s.get("id") == "compare"
+    )
+    assert "set -o pipefail" in compare["run"]
+    assert 'grep -q "Failed to build the project"' in compare["run"]
