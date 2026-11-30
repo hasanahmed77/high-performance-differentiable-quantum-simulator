@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Planned, waiting for the PO's approval in this PR |
+| **Status** | In progress: the plan was approved by merging it; every story has a merged or open PR |
 | **Started** | 2026-11-24 |
 | **Milestone** | `Sprint 07 – Benchmarks and first performance report` |
 | **Sprint goal** | Honest, reproducible numbers against the competition: one command runs a benchmark suite under ADR-0008, compares ketjet with `default.qubit`, `lightning.qubit`, Qiskit Aer and Qulacs on the same circuits and the same machine, and regenerates every plot, including the ones where ketjet loses. A nightly asv job catches regressions. |
@@ -13,10 +13,10 @@
 |---|---|---|---|---|
 | QS-1102 | Benchmark suite and harness: single-gate throughput, QFT, random circuits, a VQE ansatz with gradients, batched QML; JSON results committed | 5 | ADR-0008 | #161 |
 | QS-1103 | Comparisons with `default.qubit`, `lightning.qubit`, Qiskit Aer and Qulacs on the CPU; `lightning.gpu` and Aer on the GPU, run by hand | 5 | QS-1102 | #162 (CPU), #163 (GPU) |
-| QS-1104 | Plots regenerated from the JSON by one command: time against qubits, speedup, gradient cost | 3 | QS-1102 | this PR |
-| QS-1105 | Nightly asv regression tracking, a published dashboard, and an issue opened on a regression over 10% | 3 | n/a | this PR |
-| QS-407 | VQE H₂ example converges to the known energy (re-estimated from 2, see below) | 0 | n/a | |
-| QS-1108 | **New, stretch:** how many qubits the JAX backend fits on the RTX 4060, for each gradient method and precision | 2 | QS-1102 | |
+| QS-1104 | Plots regenerated from the JSON by one command: time against qubits, speedup, gradient cost | 3 | QS-1102 | #164 |
+| QS-1105 | Nightly asv regression tracking, a published dashboard, and an issue opened on a regression over 10% | 3 | n/a | #167 |
+| QS-407 | VQE H₂ example converges to the known energy (re-estimated from 2, see below) | 0 | n/a | none: #36 closed on the existing test |
+| QS-1108 | **New, stretch:** how many qubits the JAX backend fits on the RTX 4060, for each gradient method and precision | 2 | QS-1102 | #168 |
 | | **Total** | **18** (16 committed + 2 stretch) | | |
 
 **Capacity.** Mean throughput over seven sprints is 20.9 points. The 16 committed points leave room for running the
@@ -88,10 +88,12 @@ compilation or batching closes the gap.
 
 ## Actions needed from the PO
 
-1. **Approve this plan,** the re-estimate, the new QS-1108 and the scope changes above, by merging this PR.
-2. **Let the nightly asv job write to the repository.** It needs `issues: write` to open a regression issue, and
-   `contents: write` to keep its result history on a separate `asv-results` branch. Without the second, the
-   dashboard shows only the latest run.
-3. **Approve the GPU download when QS-1103 gets there.** I'll give you the exact size before downloading.
-4. **Decide on the Sprint 6 retro's open item:** should CI automatically retry jobs that GitHub never started?
-5. **Approve Dependabot's #156** (numpy 2.5.5, ruff 0.17.5, diff-cover 11.0.2; lockfile only; its checks passed).
+1. ~~**Approve this plan**~~: done, by merging it.
+2. ~~**Let the nightly asv job write to the repository**~~: done, with #167.
+3. ~~**Approve the GPU download**~~: done; the GPU comparisons are #163.
+4. **Still open: should CI automatically retry jobs that GitHub never started?** It happened again on
+   2026-11-30: #168's macOS py3.14 job was cancelled twice with "not acquired by Runner", before running a test.
+5. ~~**Approve Dependabot's #156**~~: done, merged.
+6. **New: the 9% slower rerun.** The 2026-11-26 rerun of the 2026-11-24 cases was 9% slower with no code
+   change, which fails ADR-0008's 5% check (see `docs/benchmarks.md`). Numbers from different days can't be
+   compared until the workstation's power mode, CPU clock and temperature are recorded and held steady.
