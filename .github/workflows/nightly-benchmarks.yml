@@ -87,17 +87,25 @@ jobs:
           regressed=false
           # asv continuous exits with 1 when a benchmark slowed by more than FACTOR. ADR-0008 D7:
           # a regression is rerun once before it counts.
+          # asv also exits with 1 when it can't build a commit, so that's checked first: a build
+          # failure fails this job and is never reported as a regression.
+          set -o pipefail  # asv's exit status, not tee's
           for attempt in 1 2; do
-            if uv run --no-sync asv continuous --factor "$FACTOR" --split --show-stderr \
-                --machine "$MACHINE" "$BASE" "$HEAD_SHA"; then
+            status=0
+            uv run --no-sync asv continuous --factor "$FACTOR" --split --show-stderr \
+              --machine "$MACHINE" "$BASE" "$HEAD_SHA" 2>&1 | tee continuous.log \
+              || status=$?
+            if grep -q "Failed to build the project" continuous.log; then
+              echo "::error::asv couldn't build a commit; see the log above."
+              exit 2
+            fi
+            if [ "$status" -eq 0 ]; then
               regressed=false
               break
-            else
-              status=$?
-              if [ "$status" -ne 1 ]; then exit "$status"; fi
-              regressed=true
-              echo "Attempt $attempt: a regression over $FACTOR."
             fi
+            if [ "$status" -ne 1 ]; then exit "$status"; fi
+            regressed=true
+            echo "Attempt $attempt: a regression over $FACTOR."
           done
           echo "regressed=$regressed" >> "$GITHUB_OUTPUT"
           uv run --no-sync asv compare --factor "$FACTOR" --split --machine "$MACHINE" \

@@ -11,5 +11,6 @@
     "env_dir": ".asv/env",
     "results_dir": ".asv/results",
     "html_dir": ".asv/html",
-    "build_cache_size": 4
+    "build_cache_size": 4,
+    "build_command": ["python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}"]
 }
