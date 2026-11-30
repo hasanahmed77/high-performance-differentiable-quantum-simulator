@@ -1,0 +1,48 @@
+name: Retry unstarted jobs
+
+# When GitHub has no hosted runner free (macOS most often), it cancels a job after about 15
+# minutes without running a single step: "The job was not acquired by Runner of type hosted".
+# That isn't a failure of the code, so this reruns the CI run's failed jobs, but only when every
+# job that failed never started, apart from the "CI success" summary that fails because of them.
+# A job that ran and failed is never retried. At most two retries per run (Sprint 6 retro, the
+# PO's decision of 2026-11-30).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Retry jobs GitHub never started
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write  # rerun the failed jobs of the CI run
+    steps:
+      - name: Rerun if no failed job ever started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          FILTER: >-
+            [.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+            | select(.name != "CI success") | ((.steps // []) | length > 0)]
+            | "\(length) \(map(select(.)) | length)"
+        run: |
+          # "<failed jobs> <of which started>", leaving out the summary job.
+          url="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100"
+          read -r failed started < <(gh api "$url" --jq "$FILTER")
+          echo "Failed jobs: $failed, of which started: $started."
+          if [ "$failed" -eq 0 ] || [ "$started" -ne 0 ]; then
+            echo "Nothing to retry: a job that ran and failed is a real failure."
+            exit 0
+          fi
+          echo "Every failed job was never started by GitHub; rerunning them (attempt $ATTEMPT)."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs"
