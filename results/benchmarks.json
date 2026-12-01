@@ -1,0 +1,91 @@
+{
+    "benchmarks.JAXBackprop.time_gradient": {
+        "code": "class JAXBackprop:\n    def time_gradient(self, n: int) -> None:\n        \"\"\"Time one compiled gradient.\"\"\"\n        self.call()\n\n    def setup(self, n: int) -> None:\n        \"\"\"Compile the gradient and make the first call.\"\"\"\n        import jax  # noqa: PLC0415\n    \n        from ketjet.backends import jax_backend  # noqa: PLC0415\n    \n        jax.config.update(\"jax_enable_x64\", True)  # type: ignore[no-untyped-call]\n        circuit, observable, values = _ansatz(n)\n        f = jax_backend.expval_fn(circuit, [observable], dtype=\"complex128\")\n        grad = jax.jit(jax.grad(lambda v: f(v)[0]))\n        weights = jax.numpy.asarray([values[p.name] for p in circuit.parameters])\n        self.call: Any = lambda: grad(weights).block_until_ready()\n        self.call()",
+        "min_run_count": 2,
+        "name": "benchmarks.JAXBackprop.time_gradient",
+        "number": 0,
+        "param_names": [
+            "qubits"
+        ],
+        "params": [
+            [
+                "12",
+                "16"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "type": "time",
+        "unit": "seconds",
+        "version": "8a71a35f6e0be5bdee23bb141207b0a66655897a8d78150bc39496253bd69cb4",
+        "warmup_time": -1
+    },
+    "benchmarks.JAXState.time_state": {
+        "code": "class JAXState:\n    def time_state(self, n: int) -> None:\n        \"\"\"Time one compiled call.\"\"\"\n        self.call()\n\n    def setup(self, n: int) -> None:\n        \"\"\"Compile the circuit and make the first call.\"\"\"\n        import jax  # noqa: PLC0415 - JAX is optional\n    \n        from ketjet.backends import jax_backend  # noqa: PLC0415\n    \n        jax.config.update(\"jax_enable_x64\", True)  # type: ignore[no-untyped-call]\n        circuit = _random(n)\n        run = jax_backend.compile_circuit(circuit, dtype=\"complex128\")\n        x = jax.numpy.asarray(jax_backend.parameter_values(circuit))\n        self.call: Any = lambda: run(x).block_until_ready()\n        self.call()",
+        "min_run_count": 2,
+        "name": "benchmarks.JAXState.time_state",
+        "number": 0,
+        "param_names": [
+            "qubits"
+        ],
+        "params": [
+            [
+                "12",
+                "16"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "type": "time",
+        "unit": "seconds",
+        "version": "54c6ba2754cc3aa7ce1fb62ad2d42863d85d156a5715e68cbaccfba0605d4b11",
+        "warmup_time": -1
+    },
+    "benchmarks.NumPyAdjoint.time_gradient": {
+        "code": "class NumPyAdjoint:\n    def time_gradient(self, n: int) -> None:\n        \"\"\"Time ``gradients.grad`` with the adjoint method.\"\"\"\n        gradients.grad(self.circuit, self.observable, self.values)\n\n    def setup(self, n: int) -> None:\n        \"\"\"Build the ansatz.\"\"\"\n        self.circuit, self.observable, self.values = _ansatz(n)",
+        "min_run_count": 2,
+        "name": "benchmarks.NumPyAdjoint.time_gradient",
+        "number": 0,
+        "param_names": [
+            "qubits"
+        ],
+        "params": [
+            [
+                "12",
+                "16"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "type": "time",
+        "unit": "seconds",
+        "version": "922a3007e761b3f9ec52fa2c312ecef68712fc7ac02714f6bf2c2792d5b59ece",
+        "warmup_time": -1
+    },
+    "benchmarks.NumPyState.time_state": {
+        "code": "class NumPyState:\n    def time_state(self, n: int) -> None:\n        \"\"\"Time ``Circuit.state()``.\"\"\"\n        self.circuit.state()\n\n    def setup(self, n: int) -> None:\n        \"\"\"Build the circuit.\"\"\"\n        self.circuit = _random(n)",
+        "min_run_count": 2,
+        "name": "benchmarks.NumPyState.time_state",
+        "number": 0,
+        "param_names": [
+            "qubits"
+        ],
+        "params": [
+            [
+                "12",
+                "16"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "type": "time",
+        "unit": "seconds",
+        "version": "9a1d1d1009369a89a32596ef08db638f680f4bbd22c429ecbcc162595468c998",
+        "warmup_time": -1
+    },
+    "version": 2
+}

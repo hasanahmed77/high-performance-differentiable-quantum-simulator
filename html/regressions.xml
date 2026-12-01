@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<feed xmlns="http://www.w3.org/2005/Atom"><id>tag:ketjet.asv,1970-01-01:/465234bf3b0c4a7465fb914479b363a3c57f061090cc409da1d2bd53eb92415f</id><author><name>Airspeed Velocity</name></author><title xml:lang="en">ketjet performance regressions</title><updated>2026-12-01T21:16:07Z</updated><entry><id>tag:ketjet.asv,2026-11-30:/9426e97443b0f6b71c52915d226196daf3bd16ccefbf1dce9a15991cac366db7</id><title xml:lang="en">5.56% benchmarks.JAXState.time_state(16)</title><updated>2026-12-01T21:16:07Z</updated><link href="index.html#benchmarks.JAXState.time_state?p-qubits=16&amp;commits=8b8904bfc29a4f1f9573ec7a4edce2acaee8e44c" /><content xml:lang="en" type="html">&lt;a href="index.html#benchmarks.JAXState.time_state?p-qubits=16&amp;commits=8b8904bfc29a4f1f9573ec7a4edce2acaee8e44c"&gt;5.56% regression&lt;/a&gt; on 2026-11-30 18:34:27 in commit &lt;a href="#8b8904bfc29a4f1f9573ec7a4edce2acaee8e44c"&gt;8b8904bf&lt;/a&gt;.&lt;br&gt;
+                New value: 43.1ms, old value: 40.8ms.&lt;br&gt;
+                Latest value: 43.1ms (5.56% worse
+                than best value 40.8ms).</content></entry></feed>
