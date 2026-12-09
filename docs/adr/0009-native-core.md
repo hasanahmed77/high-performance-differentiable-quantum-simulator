@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted: approved by the PO on 2026-12-09 in #174 |
 | **Date** | 2026-12-01 |
 | **Deciders** | Product Owner / Architect |
 | **Related stories** | QS-701 (this ADR); QS-702 (build), QS-703 (kernels), QS-704 (threads), QS-708 (C++ tests); later QS-705 (SIMD), QS-706 (specialized kernels), QS-707 (native adjoint), QS-709 (wheels), and the CUDA backend (Sprints 12–13) |
