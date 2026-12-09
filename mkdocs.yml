@@ -59,6 +59,7 @@ nav:
       - "Sprint 05: JAX backend I": sprints/sprint-05.md
       - "Sprint 06: JAX backend II and v0.2.0": sprints/sprint-06.md
       - "Sprint 07: Benchmarks": sprints/sprint-07.md
+      - "Sprint 08: Native core I": sprints/sprint-08.md
   - Development:
       - "Development": development.md
       - "GPU workstation": dev/gpu-workstation.md
