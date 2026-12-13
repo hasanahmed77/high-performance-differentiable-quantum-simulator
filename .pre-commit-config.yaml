@@ -1,4 +1,6 @@
 # Hooks run on every commit; CI runs the same checks as required status checks.
+# Vendored third-party code stays byte-for-byte as released (ADR-0009 D6).
+exclude: ^src/native/third_party/
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
