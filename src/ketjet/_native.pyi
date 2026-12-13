@@ -30,6 +30,9 @@ def apply_controlled_1q(
 ) -> None:
     """Apply a 2x2 matrix to ``target`` where ``control`` is ``control_value``, in place."""
 
+def inner_re(a: _Complex, b: _Complex) -> float:
+    """Return ``Re <a|b>``, bit-for-bit the same on any number of threads."""
+
 def has_openmp() -> bool:
     """Return whether this module was built with OpenMP."""
 

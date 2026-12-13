@@ -252,6 +252,37 @@ TEST_CASE("every controlled 1-qubit placement matches the reference, float") {
     check_every_controlled<float>(1e-4F);
 }
 
+TEST_CASE("inner_re matches a plain sum, for lengths that aren't a multiple of the chunk") {
+    std::mt19937_64 rng(707);
+    for (std::size_t size : {std::size_t{1}, std::size_t{7}, std::size_t{4096}, std::size_t{4097},
+                             std::size_t{3 * 4096 + 5}}) {
+        const auto a = random_values<double>(size, rng);
+        const auto b = random_values<double>(size, rng);
+        double expected = 0;
+        for (std::size_t i = 0; i < size; ++i) expected += (std::conj(a[i]) * b[i]).real();
+        CHECK(std::abs(ketjet::inner_re(a.data(), b.data(), size) - expected) <=
+              1e-12 * static_cast<double>(size));
+    }
+}
+
+TEST_CASE("inner_re is the same bit for bit on 1 and 4 threads") {
+    constexpr std::size_t size = std::size_t{1} << 16;
+    static_assert(size >= ketjet::parallel_threshold);
+    std::mt19937_64 rng(7070);
+    const auto a = random_values<float>(size, rng);
+    const auto b = random_values<float>(size, rng);
+    std::vector<double> results;
+    for (int threads : {1, 4}) {
+#ifdef _OPENMP
+        omp_set_num_threads(threads);
+#else
+        (void)threads;
+#endif
+        results.push_back(ketjet::inner_re(a.data(), b.data(), size));
+    }
+    CHECK(results[0] == results[1]);
+}
+
 TEST_CASE("a state above the threading threshold is the same on 1 and 4 threads") {
     // ADR-0009 D5: no thread writes another's amplitudes, so the result is bit-for-bit the same.
     // Without OpenMP this still checks the large-state loops under the sanitizers.

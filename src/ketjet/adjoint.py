@@ -27,7 +27,7 @@ from ketjet.observables import Observable
 from ketjet.operations import Operation
 from ketjet.statevector import DTypeLike, StateVector, as_complex_dtype, zero_state
 
-__all__ = ["adjoint_jacobian"]
+__all__ = ["adjoint_jacobian", "trainable_by_operation"]
 
 
 def _apply(state: StateVector, matrix: npt.NDArray[Any], op: Operation) -> StateVector:
@@ -35,6 +35,24 @@ def _apply(state: StateVector, matrix: npt.NDArray[Any], op: Operation) -> State
     return apply_structured(
         state, matrix, op.all_wires, diagonal=op.is_diagonal, permutation=op.is_permutation
     )
+
+
+def trainable_by_operation(
+    operations: Sequence[Operation], trainable: Sequence[tuple[int, int]]
+) -> dict[int, list[tuple[int, int]]]:
+    """Group the trainable slots by operation: ``{operation index: [(column, parameter index)]}``.
+
+    Raises
+    ------
+    ValueError
+        If a trainable slot names an operation or parameter that doesn't exist.
+    """
+    by_op: dict[int, list[tuple[int, int]]] = {}
+    for column, (i, j) in enumerate(trainable):
+        if not 0 <= i < len(operations) or not 0 <= j < operations[i].spec.num_params:
+            raise ValueError(f"Trainable slot {(i, j)} doesn't exist in the circuit.")
+        by_op.setdefault(i, []).append((column, j))
+    return by_op
 
 
 def adjoint_jacobian(
@@ -80,11 +98,7 @@ def adjoint_jacobian(
     """
     dtype = as_complex_dtype(dtype)
     ops = list(operations)
-    by_op: dict[int, list[tuple[int, int]]] = {}
-    for column, (i, j) in enumerate(trainable):
-        if not 0 <= i < len(ops) or not 0 <= j < ops[i].spec.num_params:
-            raise ValueError(f"Trainable slot {(i, j)} doesn't exist in the circuit.")
-        by_op.setdefault(i, []).append((column, j))
+    by_op = trainable_by_operation(ops, trainable)
     jac = np.zeros((len(observables), len(trainable)))
     if not by_op:
         return jac

@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace ketjet {
 
@@ -203,6 +204,33 @@ void apply_controlled_1q(std::complex<T>* psi, unsigned n_wires, unsigned contro
         psi[i0] = mul(m00, a) + mul(m01, b);
         psi[i1] = mul(m10, a) + mul(m11, b);
     }
+}
+
+
+// Re <a|b>, summed in fixed chunks in a fixed order, so the result is bit-for-bit the same on any
+// number of threads (ADR-0009 D5). Each chunk is summed on one thread and the chunk sums are added
+// in order afterwards. Sums are kept in double for float states too. size may be any length.
+inline constexpr std::uint64_t reduction_chunk = std::uint64_t{1} << 12;
+
+template <typename T>
+double inner_re(const std::complex<T>* a, const std::complex<T>* b, std::uint64_t size) {
+    const std::uint64_t chunks = (size + reduction_chunk - 1) / reduction_chunk;
+    std::vector<double> partial(chunks);
+    const auto n_chunks = static_cast<std::int64_t>(chunks);
+#pragma omp parallel for schedule(static) if (size >= parallel_threshold)
+    for (std::int64_t c = 0; c < n_chunks; ++c) {
+        const std::uint64_t begin = static_cast<std::uint64_t>(c) * reduction_chunk;
+        const std::uint64_t end = begin + reduction_chunk < size ? begin + reduction_chunk : size;
+        double sum = 0;
+        for (std::uint64_t i = begin; i < end; ++i) {
+            sum += static_cast<double>(a[i].real()) * static_cast<double>(b[i].real()) +
+                   static_cast<double>(a[i].imag()) * static_cast<double>(b[i].imag());
+        }
+        partial[static_cast<std::size_t>(c)] = sum;
+    }
+    double total = 0;
+    for (const double s : partial) total += s;
+    return total;
 }
 
 }  // namespace ketjet

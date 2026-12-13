@@ -4,19 +4,24 @@ Gates on one or two wires, controls included, run in C++ and update the state in
 amplitude is copied. Each picks the cheapest kernel its structure allows (QS-706): diagonal and
 permutation gates such as ``RZ``, ``CZ`` and ``CNOT`` only move or rescale the amplitudes they
 change, and a gate with one control and a dense target touches only the half of the state where the
-control fires. Everything else (gates on three or more wires, measurements, sampling and the
-adjoint) uses the NumPy backend's code on the same array (ADR-0009 D4).
+control fires. The adjoint gradient runs on the same kernels, with inner products that are
+bit-for-bit the same on any number of threads (QS-707). Everything else (gates on three or more
+wires, measurements and sampling) uses the NumPy backend's code on the same array (ADR-0009 D4).
 """
 
+from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 
 from ketjet import _native
+from ketjet.adjoint import trainable_by_operation
 from ketjet.backends.numpy_backend import NumPyBackend
-from ketjet.kernels import n_wires_of
+from ketjet.kernels import apply_structured, n_wires_of
+from ketjet.observables import Observable
 from ketjet.operations import Operation
-from ketjet.statevector import StateVector
+from ketjet.statevector import DTypeLike, StateVector, as_complex_dtype
 
 __all__ = ["NativeBackend"]
 
@@ -47,6 +52,18 @@ def _check_state(state: StateVector) -> None:
         raise ValueError("The native backend updates the state in place, but it is read-only.")
 
 
+def _own(state: StateVector, psi: StateVector) -> StateVector:
+    """Return ``state`` as a writable, C-contiguous array of ``psi``'s dtype, apart from ``psi``.
+
+    An observable may return the state it was given (the identity does), and the λs are updated
+    in place.
+    """
+    own = np.ascontiguousarray(state, dtype=psi.dtype)
+    if np.may_share_memory(own, psi) or not own.flags.writeable:
+        own = own.copy()
+    return own
+
+
 class NativeBackend(NumPyBackend):
     """Statevector backend with compiled C++ gate kernels.
 
@@ -73,6 +90,7 @@ class NativeBackend(NumPyBackend):
             "gates on 2 wires, controls included",
             "diagonal and permutation gates move or rescale only what they change",
             "a dense gate with one control touches only where the control fires",
+            "the adjoint gradient",
         )
 
     @staticmethod
@@ -113,15 +131,36 @@ class NativeBackend(NumPyBackend):
             raise ValueError(
                 f"{op.gate} uses wire(s) {out_of_range}, but the state has {n} qubit(s)."
             )
+        return self._apply(state, op, adjoint=False)
+
+    def _apply(self, state: StateVector, op: Operation, *, adjoint: bool) -> StateVector:
+        """Apply ``op``, or its adjoint, to a checked state with the kernel its structure allows.
+
+        The adjoint of a gate has the same structure: diagonal, permutation or controlled.
+        """
         kernel = self.kernel_for(op)
-        wires = op.all_wires
+        dtype = state.dtype
+        if kernel == "numpy":
+            matrix = op.matrix(dtype)
+            return np.ascontiguousarray(
+                apply_structured(
+                    state,
+                    matrix.conj().T if adjoint else matrix,
+                    op.all_wires,
+                    diagonal=op.is_diagonal,
+                    permutation=op.is_permutation,
+                )
+            )
         if kernel == "controlled":
-            base = np.ascontiguousarray(op.base_matrix(state.dtype), dtype=state.dtype)
+            base = op.base_matrix(dtype)
+            base = np.ascontiguousarray(base.conj().T if adjoint else base, dtype=dtype)
             _native.apply_controlled_1q(
                 state, base, op.controls[0], op.control_values[0], op.wires[0]
             )
             return state
-        matrix = np.ascontiguousarray(op.matrix(state.dtype), dtype=state.dtype)
+        matrix = op.matrix(dtype)
+        matrix = np.ascontiguousarray(matrix.conj().T if adjoint else matrix, dtype=dtype)
+        wires = op.all_wires
         if kernel in ("diagonal", "permutation"):
             perm, phase = _phased_permutation(matrix)
             if len(wires) == 1:
@@ -133,3 +172,73 @@ class NativeBackend(NumPyBackend):
         else:
             _native.apply_2q(state, matrix, wires[0], wires[1])
         return state
+
+    @staticmethod
+    def _apply_derivative(state: StateVector, op: Operation, param_index: int) -> StateVector:
+        """Apply ``∂U/∂x`` for parameter ``param_index`` of ``op``, in place where it can.
+
+        The derivative isn't unitary: a diagonal gate's is diagonal, with zeros wherever a control
+        doesn't fire, and everything else's is dense.
+        """
+        dtype = state.dtype
+        d = np.ascontiguousarray(op.derivative_matrix(param_index, dtype), dtype=dtype)
+        wires = op.all_wires
+        if len(wires) > 2:
+            return np.ascontiguousarray(apply_structured(state, d, wires, diagonal=op.is_diagonal))
+        if op.is_diagonal:
+            perm = np.arange(len(d), dtype=np.uint8)
+            phase = np.ascontiguousarray(np.diagonal(d))
+            if len(wires) == 1:
+                _native.apply_perm_1q(state, perm, phase, wires[0])
+            else:
+                _native.apply_perm_2q(state, perm, phase, wires[0], wires[1])
+        elif len(wires) == 1:
+            _native.apply_1q(state, d, wires[0])
+        else:
+            _native.apply_2q(state, d, wires[0], wires[1])
+        return state
+
+    def adjoint_jacobian(
+        self,
+        n_wires: int,
+        operations: Sequence[Operation],
+        observables: Sequence[Observable],
+        trainable: Sequence[tuple[int, int]],
+        *,
+        dtype: DTypeLike = np.complex128,
+    ) -> npt.NDArray[np.float64]:
+        """Adjoint Jacobian on the C++ kernels (QS-707).
+
+        The same algorithm and contract as :func:`ketjet.adjoint.adjoint_jacobian`, the oracle it's
+        tested against: one backward pass that undoes one gate at a time, holding ``2 + M``
+        states for ``M`` observables plus one scratch state, whatever the circuit's depth. The
+        result is bit-for-bit the same on any number of threads (ADR-0009 D5).
+
+        Raises
+        ------
+        ValueError
+            If a trainable slot names an operation or parameter that doesn't exist.
+        """
+        dtype = as_complex_dtype(dtype)
+        ops = list(operations)
+        by_op = trainable_by_operation(ops, trainable)
+        jac = np.zeros((len(observables), len(trainable)))
+        if not by_op:
+            return jac
+
+        psi = self.apply_operations(self.zero_state(n_wires, dtype), ops)
+        lambdas = [_own(obs.apply(psi), psi) for obs in observables]
+
+        first = min(by_op)  # gates before the first trainable one don't affect any gradient
+        for k in range(len(ops) - 1, first - 1, -1):
+            op = ops[k]
+            psi = self._apply(psi, op, adjoint=True)  # now |ψ_{k-1}⟩
+            for column, j in by_op.get(k, ()):
+                mu = self._apply_derivative(psi.copy(), op, j)
+                for m, lam in enumerate(lambdas):
+                    jac[m, column] = 2 * _native.inner_re(lam, mu)
+                del mu  # free the scratch state before the next slot
+            if k > first:
+                for m in range(len(lambdas)):
+                    lambdas[m] = self._apply(lambdas[m], op, adjoint=True)
+        return jac
