@@ -27,7 +27,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Final
 
-from benchmarks import harness
+from benchmarks import harness, machine_state
 from benchmarks.cases import DEVICES, PRECISIONS, RUNNERS, SMOKE_SIZE, Case, cases, prepare
 from benchmarks.circuits import BENCHMARKS
 from benchmarks.libraries import LIBRARY_RUNNERS, installed
@@ -127,6 +127,13 @@ def run(
     return data
 
 
+def machine_states(paths: Sequence[Path]) -> list[dict[str, Any]]:
+    """Return the host's readings (QS-1109) in the order given, or this machine's own, now."""
+    if not paths:
+        return [machine_state.read()]
+    return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+
+
 def _list(text: str) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
 
@@ -156,6 +163,13 @@ def _parser() -> argparse.ArgumentParser:
         help="1 sample of 1 call, at 3 qubits unless --sizes says; unpublished",
     )
     parser.add_argument("--out", type=Path, default=None, help="result file to write")
+    parser.add_argument(
+        "--machine-state",
+        type=Path,
+        action="append",
+        default=[],
+        help="a reading from benchmarks/machine_state.py on the host; repeat for before/after",
+    )
     parser.add_argument("--worker", help=argparse.SUPPRESS)
     parser.add_argument("--settings", help=argparse.SUPPRESS)
     return parser
@@ -170,6 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sizes = [SMOKE_SIZE] if args.smoke and args.sizes is None else args.sizes
     selected = cases(args.benchmarks, args.runners, sizes, args.device, args.precision)
     data = run(selected, settings, harness.machine_record(ROOT))
+    data["machine"]["state"] = machine_states(args.machine_state)
     date = datetime.date.today().isoformat()
     prefix = "" if settings.published else "unpublished-"
     out: Path = args.out or RESULTS / f"{prefix}{date}-{args.device}-{args.precision}.json"

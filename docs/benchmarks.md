@@ -89,6 +89,24 @@ uv run python -m benchmarks.plots                  # redraws every figure from t
 While a run is going, the machine should be plugged in and otherwise idle: no games, video or other heavy programs
 (ADR-0008 D6).
 
+### The machine's state (QS-1109)
+
+Sprint 7's rerun was 9% slower on another day with no code change. So a published run uses the "High performance"
+power plan, plugged in, with nothing else running (the PO's decision for Sprint 8), and records the machine's state.
+The benchmarks run in Linux, which can't see Windows' power plan or sensors, so the readings are taken on the Windows
+side, before and after the run, with the host's Python (the script needs only the standard library):
+
+```powershell
+python benchmarks/machine_state.py --out build/state-before.json
+# ... the run, in the image, with --machine-state build/state-before.json --machine-state build/state-after.json
+python benchmarks/machine_state.py --out build/state-after.json
+```
+
+Each reading has the power plan, the CPU's real clock (its base clock times Windows' "% Processor Performance"), its
+load, and its temperature when Windows gives it (it needs admin rights; otherwise `null`). Without
+`--machine-state`, a run takes one reading of its own machine. `benchmarks.compare --baseline <earlier>.json` then
+warns if the power plans differ, the clocks are more than 5% apart, or the temperatures more than 10 °C apart.
+
 ## GPU capacity (2026-11-26)
 
 How many qubits the JAX backend fits on the RTX 4060 (8 GB), measured with

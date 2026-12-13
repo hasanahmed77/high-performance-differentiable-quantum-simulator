@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from benchmarks import harness
+from benchmarks import harness, machine_state
 from benchmarks.cases import KETJET_RUNNERS
 from benchmarks.libraries import LIBRARY_RUNNERS
 
@@ -108,6 +108,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m benchmarks.compare", description=__doc__)
     parser.add_argument("result", type=Path)
     parser.add_argument("--all-sizes", action="store_true", help="every size, not the largest")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="an earlier result: warn if the machine's state differed (QS-1109)",
+    )
     args = parser.parse_args(argv)
     data = json.loads(args.result.read_text(encoding="utf-8"))
     harness.validate(data)
@@ -117,7 +123,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"\nketjet is clearly slower in {len(lost)} of {sum(len(r.library_s) for r in found)}:")
     for row, library, ratio in lost:
         print(f"- `{row.benchmark}`, {row.n_qubits} qubits: {library} is {1 / ratio:.1f}x faster")
+    if args.baseline is not None:
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        warned = state_warnings(data, baseline)
+        for warning in warned:
+            print(f"Warning: the machine differed from {args.baseline.name}. {warning}")
+        if not warned:
+            print(f"\nThe machine's state matches {args.baseline.name}'s.")
     return 0
+
+
+def state_warnings(data: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[str]:
+    """How the two runs' machine states differ (QS-1109); empty when they match."""
+    return machine_state.differences(
+        data["machine"].get("state", []), baseline["machine"].get("state", [])
+    )
 
 
 if __name__ == "__main__":
