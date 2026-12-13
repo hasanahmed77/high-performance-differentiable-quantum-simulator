@@ -15,9 +15,11 @@ FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /uvx /usr/local/bin/
 
-# ca-certificates: uv downloads Python and wheels over HTTPS. Nothing else is needed.
+# ca-certificates: uv downloads Python and wheels over HTTPS. g++: ketjet's native core is C++
+# (ADR-0009); it brings the OpenMP runtime (libgomp) with it. scikit-build-core fetches CMake and
+# Ninja as Python packages, so neither is installed here.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates g++ \
     && rm -rf /var/lib/apt/lists/*
 
 ENV UV_FROZEN=1 \
