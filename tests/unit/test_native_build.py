@@ -1,5 +1,6 @@
 """The compiled module is built and importable everywhere ketjet is installed (QS-702)."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -15,9 +16,10 @@ def test_the_native_module_names_the_compiler_that_built_it() -> None:
 
 
 def test_the_native_module_uses_the_stable_abi() -> None:
-    # One binary for Python 3.12 and later (ADR-0009 D2). Windows names it plain `.pyd`.
+    # One binary for Python 3.12 and later (ADR-0009 D2). Windows names it plain `.pyd`; from
+    # Python 3.15 the stable ABI that also serves free-threaded builds is named `abi3t`.
     name = Path(_native.__file__).name
     if sys.platform == "win32":
         assert name.endswith(".pyd")
     else:
-        assert ".abi3." in name
+        assert re.search(r"\.abi3t?\.", name), name
