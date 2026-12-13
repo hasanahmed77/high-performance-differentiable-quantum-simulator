@@ -17,6 +17,19 @@ def apply_1q(state: _Complex, matrix: _Complex, wire: int) -> None:
 def apply_2q(state: _Complex, matrix: _Complex, wire0: int, wire1: int) -> None:
     """Apply a 4x4 matrix to two wires, in place; ``wire0`` is the most significant bit."""
 
+def apply_perm_1q(state: _Complex, perm: npt.NDArray[np.uint8], phase: _Complex, wire: int) -> None:
+    """Apply ``U|j> = phase[j] |perm[j]>`` to one wire, in place."""
+
+def apply_perm_2q(
+    state: _Complex, perm: npt.NDArray[np.uint8], phase: _Complex, wire0: int, wire1: int
+) -> None:
+    """Apply ``U|j> = phase[j] |perm[j]>`` to two wires, in place; ``wire0`` is the MSB of ``j``."""
+
+def apply_controlled_1q(
+    state: _Complex, matrix: _Complex, control: int, control_value: bool, target: int
+) -> None:
+    """Apply a 2x2 matrix to ``target`` where ``control`` is ``control_value``, in place."""
+
 def has_openmp() -> bool:
     """Return whether this module was built with OpenMP."""
 

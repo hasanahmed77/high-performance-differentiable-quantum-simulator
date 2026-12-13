@@ -23,6 +23,9 @@ template <typename T>
 using State = nb::ndarray<std::complex<T>, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Matrix = nb::ndarray<const std::complex<T>, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+template <typename T>
+using Phases = nb::ndarray<const std::complex<T>, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using Perm = nb::ndarray<const std::uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
 template <typename T>
 unsigned n_wires_of(const State<T>& state) {
@@ -37,6 +40,22 @@ template <typename T>
 void check_matrix(const Matrix<T>& matrix, std::size_t dim) {
     if (matrix.shape(0) != dim || matrix.shape(1) != dim) {
         throw std::invalid_argument("the gate matrix has the wrong shape");
+    }
+}
+
+// A phased permutation's perm and phases: perm must hold each of 0 ... dim - 1 once.
+template <typename T>
+void check_perm(const Perm& perm, const Phases<T>& phase, std::size_t dim) {
+    if (perm.shape(0) != dim || phase.shape(0) != dim) {
+        throw std::invalid_argument("the permutation and its phases have the wrong length");
+    }
+    unsigned seen = 0;
+    for (std::size_t j = 0; j < dim; ++j) {
+        const unsigned row = perm.data()[j];
+        if (row >= dim || (seen >> row) & 1U) {
+            throw std::invalid_argument("perm is not a permutation");
+        }
+        seen |= 1U << row;
     }
 }
 
@@ -60,6 +79,36 @@ void apply_2q(State<T> state, Matrix<T> matrix, unsigned wire0, unsigned wire1) 
 }
 
 template <typename T>
+void apply_perm_1q(State<T> state, Perm perm, Phases<T> phase, unsigned wire) {
+    const unsigned n = n_wires_of(state);
+    check_perm(perm, phase, 2);
+    if (wire >= n) throw std::invalid_argument("wire out of range");
+    nb::gil_scoped_release release;
+    ketjet::apply_perm_1q(state.data(), n, wire, perm.data(), phase.data());
+}
+
+template <typename T>
+void apply_perm_2q(State<T> state, Perm perm, Phases<T> phase, unsigned wire0, unsigned wire1) {
+    const unsigned n = n_wires_of(state);
+    check_perm(perm, phase, 4);
+    if (wire0 >= n || wire1 >= n) throw std::invalid_argument("wire out of range");
+    if (wire0 == wire1) throw std::invalid_argument("a 2-qubit gate needs two different wires");
+    nb::gil_scoped_release release;
+    ketjet::apply_perm_2q(state.data(), n, wire0, wire1, perm.data(), phase.data());
+}
+
+template <typename T>
+void apply_controlled_1q(State<T> state, Matrix<T> matrix, unsigned control, bool control_value,
+                         unsigned target) {
+    const unsigned n = n_wires_of(state);
+    check_matrix(matrix, 2);
+    if (control >= n || target >= n) throw std::invalid_argument("wire out of range");
+    if (control == target) throw std::invalid_argument("the control and target must differ");
+    nb::gil_scoped_release release;
+    ketjet::apply_controlled_1q(state.data(), n, control, control_value, target, matrix.data());
+}
+
+template <typename T>
 void bind_kernels(nb::module_& m) {
     // noconvert: a state of the wrong type is an error, never a silent copy (ADR-0009 D3).
     m.def("apply_1q", &apply_1q<T>, nb::arg("state").noconvert(), nb::arg("matrix").noconvert(),
@@ -67,6 +116,19 @@ void bind_kernels(nb::module_& m) {
     m.def("apply_2q", &apply_2q<T>, nb::arg("state").noconvert(), nb::arg("matrix").noconvert(),
           nb::arg("wire0"), nb::arg("wire1"),
           "Apply a 4x4 matrix to two wires, in place; wire0 is the matrix's most significant bit.");
+    m.def("apply_perm_1q", &apply_perm_1q<T>, nb::arg("state").noconvert(),
+          nb::arg("perm").noconvert(), nb::arg("phase").noconvert(), nb::arg("wire"),
+          "Apply U|j> = phase[j] |perm[j]> to one wire, in place.");
+    m.def("apply_perm_2q", &apply_perm_2q<T>, nb::arg("state").noconvert(),
+          nb::arg("perm").noconvert(), nb::arg("phase").noconvert(), nb::arg("wire0"),
+          nb::arg("wire1"),
+          "Apply U|j> = phase[j] |perm[j]> to two wires, in place; wire0 is j's most significant "
+          "bit.");
+    m.def("apply_controlled_1q", &apply_controlled_1q<T>, nb::arg("state").noconvert(),
+          nb::arg("matrix").noconvert(), nb::arg("control"), nb::arg("control_value"),
+          nb::arg("target"),
+          "Apply a 2x2 matrix to the target wire where the control wire is control_value, in "
+          "place.");
 }
 
 bool has_openmp() {

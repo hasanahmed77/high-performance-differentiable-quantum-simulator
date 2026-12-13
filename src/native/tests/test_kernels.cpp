@@ -1,7 +1,9 @@
 // The gate kernels against a slow, obviously-correct reference (ADR-0009 D4, QS-708).
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "doctest/doctest.h"
@@ -84,6 +86,99 @@ void check_every_wire(T tol) {
     }
 }
 
+// The dense matrix of U|j> = phase[j] |perm[j]>: column j has phase[j] in row perm[j].
+template <typename T>
+std::vector<std::complex<T>> perm_matrix(const std::vector<std::uint8_t>& perm,
+                                         const std::vector<std::complex<T>>& phase) {
+    const std::size_t dim = perm.size();
+    std::vector<std::complex<T>> m(dim * dim);
+    for (std::size_t j = 0; j < dim; ++j) m[perm[j] * dim + j] = phase[j];
+    return m;
+}
+
+// Every permutation of 0 ... dim - 1, each with random phases; and the same permutations with
+// phases of 1, and the identity with random phases (a diagonal gate), so the kernels' skipping
+// of unchanged sub-indices is exercised too.
+template <typename T>
+std::vector<std::pair<std::vector<std::uint8_t>, std::vector<std::complex<T>>>> perm_cases(
+    std::size_t dim, std::mt19937_64& rng) {
+    std::vector<std::uint8_t> perm(dim);
+    for (std::size_t j = 0; j < dim; ++j) perm[j] = static_cast<std::uint8_t>(j);
+    std::vector<std::pair<std::vector<std::uint8_t>, std::vector<std::complex<T>>>> cases;
+    do {
+        cases.emplace_back(perm, random_values<T>(dim, rng));
+        cases.emplace_back(perm, std::vector<std::complex<T>>(dim, std::complex<T>(1)));
+    } while (std::next_permutation(perm.begin(), perm.end()));
+    // A controlled phase: the identity except one sub-index, as a CZ or a controlled phase gate.
+    std::vector<std::complex<T>> one_phase(dim, std::complex<T>(1));
+    one_phase[dim - 1] = random_values<T>(1, rng)[0];
+    std::sort(perm.begin(), perm.end());
+    cases.emplace_back(perm, one_phase);
+    return cases;
+}
+
+template <typename T>
+void check_every_perm(T tol) {
+    std::mt19937_64 rng(706);
+    for (unsigned n = 1; n <= 5; ++n) {
+        for (unsigned w = 0; w < n; ++w) {
+            for (const auto& [perm, phase] : perm_cases<T>(2, rng)) {
+                auto psi = random_values<T>(std::size_t{1} << n, rng);
+                const auto expected = reference<T>(psi, n, {w}, perm_matrix(perm, phase));
+                ketjet::apply_perm_1q(psi.data(), n, w, perm.data(), phase.data());
+                check_close(psi, expected, tol);
+            }
+        }
+    }
+    for (unsigned n = 2; n <= 5; ++n) {
+        for (unsigned w0 = 0; w0 < n; ++w0) {
+            for (unsigned w1 = 0; w1 < n; ++w1) {
+                if (w0 == w1) continue;
+                for (const auto& [perm, phase] : perm_cases<T>(4, rng)) {
+                    auto psi = random_values<T>(std::size_t{1} << n, rng);
+                    const auto expected =
+                        reference<T>(psi, n, {w0, w1}, perm_matrix(perm, phase));
+                    ketjet::apply_perm_2q(psi.data(), n, w0, w1, perm.data(), phase.data());
+                    check_close(psi, expected, tol);
+                }
+            }
+        }
+    }
+}
+
+// The 4x4 matrix of a 2x2 gate on the target, applied where the control (the most significant
+// bit) is control_value: the identity on the other block.
+template <typename T>
+std::vector<std::complex<T>> controlled_matrix(const std::vector<std::complex<T>>& m,
+                                               bool control_value) {
+    std::vector<std::complex<T>> full(16);
+    for (int i = 0; i < 4; ++i) full[i * 4 + i] = 1;
+    const int start = control_value ? 2 : 0;
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 2; ++c) full[(start + r) * 4 + start + c] = m[r * 2 + c];
+    }
+    return full;
+}
+
+template <typename T>
+void check_every_controlled(T tol) {
+    std::mt19937_64 rng(7060);
+    for (unsigned n = 2; n <= 6; ++n) {
+        for (unsigned c = 0; c < n; ++c) {
+            for (unsigned t = 0; t < n; ++t) {
+                if (c == t) continue;
+                for (bool value : {true, false}) {
+                    auto psi = random_values<T>(std::size_t{1} << n, rng);
+                    const auto m = random_values<T>(4, rng);
+                    const auto expected = reference<T>(psi, n, {c, t}, controlled_matrix(m, value));
+                    ketjet::apply_controlled_1q(psi.data(), n, c, value, t, m.data());
+                    check_close(psi, expected, tol);
+                }
+            }
+        }
+    }
+}
+
 }  // namespace
 
 TEST_CASE("insert_zero_bit leaves a zero at the given bit") {
@@ -120,6 +215,43 @@ TEST_CASE("every 1- and 2-qubit placement matches the reference, float") {
     check_every_wire<float>(1e-4F);
 }
 
+TEST_CASE("every phased permutation on every placement matches the reference, double") {
+    check_every_perm<double>(1e-12);
+}
+
+TEST_CASE("every phased permutation on every placement matches the reference, float") {
+    check_every_perm<float>(1e-4F);
+}
+
+TEST_CASE("CNOT as a permutation with control 1 and target 0 maps |01> to |11>") {
+    State<double> psi{0, 1, 0, 0};
+    const std::uint8_t perm[4] = {0, 1, 3, 2};
+    const std::complex<double> phase[4] = {1, 1, 1, 1};
+    ketjet::apply_perm_2q(psi.data(), 2, 1, 0, perm, phase);
+    CHECK(psi == State<double>{0, 0, 0, 1});
+}
+
+TEST_CASE("a CZ leaves every amplitude but |11>'s untouched, bit for bit") {
+    std::mt19937_64 rng(7061);
+    const auto start = random_values<double>(8, rng);
+    auto psi = start;
+    const std::uint8_t perm[4] = {0, 1, 2, 3};
+    const std::complex<double> phase[4] = {1, 1, 1, -1};
+    ketjet::apply_perm_2q(psi.data(), 3, 0, 2, perm, phase);
+    for (std::size_t i = 0; i < 8; ++i) {
+        const bool both = (i & 0b100) && (i & 0b001);
+        CHECK(psi[i] == (both ? -start[i] : start[i]));
+    }
+}
+
+TEST_CASE("every controlled 1-qubit placement matches the reference, double") {
+    check_every_controlled<double>(1e-12);
+}
+
+TEST_CASE("every controlled 1-qubit placement matches the reference, float") {
+    check_every_controlled<float>(1e-4F);
+}
+
 TEST_CASE("a state above the threading threshold is the same on 1 and 4 threads") {
     // ADR-0009 D5: no thread writes another's amplitudes, so the result is bit-for-bit the same.
     // Without OpenMP this still checks the large-state loops under the sanitizers.
@@ -140,6 +272,11 @@ TEST_CASE("a state above the threading threshold is the same on 1 and 4 threads"
         for (unsigned w = 0; w < n; ++w) ketjet::apply_1q(psi.data(), n, w, m1.data());
         ketjet::apply_2q(psi.data(), n, 0, n - 1, m2.data());
         ketjet::apply_2q(psi.data(), n, 7, 3, m2.data());
+        const std::uint8_t swap[4] = {0, 2, 1, 3};
+        ketjet::apply_perm_2q(psi.data(), n, 2, 11, swap, m2.data());
+        const std::uint8_t flip[2] = {1, 0};
+        ketjet::apply_perm_1q(psi.data(), n, 5, flip, m1.data());
+        ketjet::apply_controlled_1q(psi.data(), n, 9, true, 4, m1.data());
         results.push_back(psi);
     }
     CHECK(results[0] == results[1]);
