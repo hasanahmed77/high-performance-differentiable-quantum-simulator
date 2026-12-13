@@ -105,7 +105,7 @@ python benchmarks/machine_state.py --out build/state-after.json
 Each reading has the power plan, the CPU's real clock (its base clock times Windows' "% Processor Performance"), its
 load, and its temperature when Windows gives it (it needs admin rights; otherwise `null`). Without
 `--machine-state`, a run takes one reading of its own machine. `benchmarks.compare --baseline <earlier>.json` then
-warns if the power plans differ, the clocks are more than 5% apart, or the temperatures more than 10 �C apart.
+warns if the power plans differ, the clocks are more than 5% apart, or the temperatures more than 10 °C apart.
 
 ## GPU capacity (2026-11-26)
 
@@ -125,7 +125,7 @@ What it shows:
 - **The forward pass uses 8 to 9 states of memory,** where in-place kernels would need one or two. At 26 qubits
   in complex64 a 512 MB state asked for a 4 GB buffer. XLA keeps intermediate copies between gates; this is the
   same overhead that keeps the GPU far from its memory bandwidth (above), and it's the CUDA backend's job to
-  remove (Sprints 12–13). plan.md §4.5 planned 29 and 28 qubits; it now lists these measured numbers too.
+  remove (Sprints 12â€“13). plan.md Â§4.5 planned 29 and 28 qubits; it now lists these measured numbers too.
 - **Adjoint fits as many qubits as the forward pass,** using about half its memory at the largest sizes.
 - **Backprop is limited by depth:** it keeps every intermediate state, so at 4 layers it fits 4 qubits fewer than
   adjoint, and a deeper circuit fits fewer still. Adjoint is the method for large circuits (ADR-0007).
@@ -219,7 +219,7 @@ What they show:
   Adjoint's advantage is memory (ADR-0007), not time.
 - **The GPU is far from its memory bandwidth.** A layer of 20 Hadamards on 20 qubits takes about 4 ms per gate on
   the RTX 4060, about 30 times longer than reading and writing the 16 MB state once. The CUDA backend
-  (Sprints 12–13) and the roofline analysis (QS-1106) are where that gets measured and fixed.
+  (Sprints 12â€“13) and the roofline analysis (QS-1106) are where that gets measured and fixed.
 - **Noise:** the median spread between the three processes was 1.8% on the CPU and 1.4% on the GPU. Nine CPU
   cases spread by more than 5%, all of them JAX cases, with the largest 21% (`vqe-grad`, adjoint, 16 qubits).
 
@@ -311,7 +311,7 @@ What it shows:
   runs double precision at a small fraction of its single-precision rate, and ketjet's XLA kernels feel that far
   more than the libraries' hand-written ones: ketjet's own times grow 4 to 20 times from complex64 to
   complex128, the libraries' by less than 2. This is the same gap as in the GPU capacity numbers below, and it's
-  the CUDA backend's job (Sprints 12–13).
+  the CUDA backend's job (Sprints 12â€“13).
 - **`lightning.gpu` costs about 50 ms a call, whatever the size.** Even at 4 qubits it takes 50 to 60 ms, so up
   to 20 qubits its times mostly measure that overhead, and ketjet beats it by 15 to 45 times on small circuits.
   Aer's overhead is 2 to 7 ms.
