@@ -222,6 +222,8 @@ jobs:
           assert importlib.resources.files("ketjet").joinpath("py.typed").is_file()
           plugins = importlib.metadata.entry_points(group="pennylane.plugins")
           assert [e.value for e in plugins if e.name == "ketjet.qubit"] == ["ketjet.pennylane:KetjetQubit"]
+          from ketjet import _native
+          print("native module built by", _native.compiler(), "as C++", _native.cxx_standard())
           print("ketjet", ketjet.__version__, "imported from wheel; ketjet.qubit entry point registered")
           EOF
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
