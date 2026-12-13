@@ -223,6 +223,55 @@ What they show:
 - **Noise:** the median spread between the three processes was 1.8% on the CPU and 1.4% on the GPU. Nine CPU
   cases spread by more than 5%, all of them JAX cases, with the largest 21% (`vqe-grad`, adjoint, 16 qubits).
 
+## The native backend (2026-12-13, CPU)
+
+Sprint 8's demo: the new C++ `native` backend (ADR-0009) against NumPy and JAX, on the same i5-9600K and image
+as above, at commit `5c5cc08`, all in complex128. `ketjet-native` uses all 6 cores and `ketjet-native-1t` one.
+The machine followed the PO's steady setup: the "High performance" power plan, plugged in, nothing else
+running. QS-1109's readings, taken before and after the 95-minute run, agree: 4,376 MHz with 2-3% load both
+times (no temperature, since that needs an administrator). The full numbers are in
+`benchmarks/results/2026-12-13-cpu-complex128.json`.
+
+| Benchmark | Qubits | NumPy, ms | JAX, ms | native, ms | native over NumPy | native over JAX | 6 threads over 1 |
+|---|---|---|---|---|---|---|---|
+| `gate-h` | 20 | 2,193 | 1,099 | 308 | **7.1x faster** | **3.6x faster** | 2.9x |
+| `gate-rz` | 20 | 1,078 | 167 | 319 | **3.4x faster** | 1.9x slower | 2.8x |
+| `gate-cnot` | 20 | 557 | 488 | 206 | **2.7x faster** | **2.4x faster** | 4.0x |
+| `qft` | 20 | 1,003 | 833 | 404 | **2.5x faster** | **2.1x faster** | 4.3x |
+| `random` | 20 | 1,759 | 863 | 333 | **5.3x faster** | **2.6x faster** | 3.7x |
+| `vqe-grad` | 20 | 7,055 | 2,612 | 6,999 | 1.0x | 2.7x slower | 1.0x |
+| `qml-batch` | 16 | 3,824 | 2,249 | 4,358 | 1.1x slower | 1.9x slower | 1.2x |
+
+![Steady-state time against qubits, 2026-12-13, CPU, complex128](assets/benchmarks/2026-12-13-cpu-complex128-time.svg)
+
+![Gradient time by method, 2026-12-13, CPU, complex128](assets/benchmarks/2026-12-13-cpu-complex128-gradients.svg)
+
+![First call over steady state, 2026-12-13, CPU, complex128](assets/benchmarks/2026-12-13-cpu-complex128-first-call.svg)
+
+What it shows:
+
+- **On circuits, native is now ketjet's fastest CPU backend:** 2.5 to 7.1 times NumPy and 2.1 to 3.6 times
+  compiled JAX at 20 qubits, with plain C++ loops and no SIMD yet. Against Sprint 7's other simulators it is
+  still behind: `lightning.qubit` took 205 ms for the QFT and 268 ms for the random circuit, against native's
+  404 and 333. Goal G3, within 1.5 times of `lightning.qubit`, is Sprint 9's.
+- **JAX still wins on diagonal gates** (`gate-rz`), because it fuses the phases into one pass. Native applies
+  each `RZ` as a dense 2x2 matrix. Specialized diagonal kernels are QS-706 (Sprint 9).
+- **Gradients don't use the native kernels yet.** `vqe-grad` and `qml-batch` run at NumPy's speed and don't
+  speed up with threads, because the gradient methods and batched states still go through NumPy. That's
+  expected for this sprint; it's the backlog's next step after the kernels.
+- **Threads:** 6 threads are 3.7 to 4.3 times faster than one on the QFT, the random circuit and CNOT layers,
+  which meets QS-704's target of 3 times at 20+ qubits. Layers of single-qubit gates (`gate-h`, `gate-rz`)
+  reach 2.8 to 2.9 times: they're limited by memory bandwidth, not arithmetic, so more cores help less.
+- **On one thread, native loses to NumPy** on the QFT (0.6x) and CNOT layers (0.7x), where NumPy's diagonal and
+  permutation kernels avoid the dense matrix product native does. Threads more than make up for it.
+- **Compared with Sprint 7's run** (2026-11-26), NumPy and JAX, whose code didn't change, came out 8% faster
+  (median of 77 cases), with 20 of 77 within 5%. Sprint 7's run has no machine-state readings, so this can't
+  say why; the likely cause is the power plan, since the PC's everyday plan is Balanced. From this run on, every
+  result carries its readings, and `benchmarks.compare --baseline` warns when two runs' machines differ.
+- **Noise:** the median spread between the three processes was 2.6%, higher than Sprint 7's 1.6%; 33 of 145
+  cases spread by more than 5%, the largest 15% (`qft`, JAX, 12 qubits). 21 of the 33 take under 20 ms, where
+  the timer's resolution and the OS matter most.
+
 ## Against the other simulators (2026-11-26, CPU)
 
 The same machine and image as above, at commit `73a0669`, with PennyLane 0.45.1, `pennylane-lightning` 0.45.0,

@@ -99,4 +99,5 @@ Sprint 9's to meet.
    of a few hundred MB from Ubuntu's servers. I'll give you the exact size before downloading.
 4. **Decide how to hold the workstation steady for benchmarks** (Sprint 7, action 6). My suggestion: the
    "High performance" power plan, plugged in, nothing else running, and QS-1109's readings to check it. The demo's
-   numbers depend on this.
+   numbers depend on this. **Decided 2026-12-13:** the PO approved this setup, and the demo run used it
+   (docs/benchmarks.md, "The native backend").
