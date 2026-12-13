@@ -39,7 +39,7 @@ def test_objects_missing_methods_do_not_satisfy_the_protocol() -> None:
 
 
 def test_get_backend_rejects_unknown_names() -> None:
-    with pytest.raises(ValueError, match=r"Unknown backend 'cuda'. Available: jax, numpy."):
+    with pytest.raises(ValueError, match=r"Unknown backend 'cuda'. Available: jax, native, numpy."):
         get_backend("cuda")
 
 
@@ -72,6 +72,10 @@ def test_zero_state_rejects_unsupported_precision(backend: Backend[Any]) -> None
 
 
 def test_apply_operation_is_pure(backend: Backend[Any]) -> None:
+    # The native backend works in place by design (ADR-0009 D3); see test_native_backend.py.
+    # The consuming test backend poisons its input on purpose (tests/conftest.py).
+    if backend.name == "native" or type(backend).__name__ == "ConsumingBackend":
+        pytest.skip("modifies its input by design")
     state = backend.zero_state(2)
     before = backend.to_numpy(state)
     out = backend.apply_operation(state, H(0))

@@ -110,6 +110,7 @@ A backend holds the state and runs the gates. Every circuit method takes one:
 | Backend | Install | What it's for |
 |---|---|---|
 | `NumPyBackend()` (default) | `pip install ketjet` | The reference implementation: plain NumPy, the simplest to read, and the one every other backend is tested against. It also has adjoint differentiation with memory independent of depth. |
+| `NativeBackend()` | `pip install ketjet` | Gates on one or two wires run in compiled C++, directly on the state's memory, with no copies; everything else uses the NumPy code. It updates the state you pass in, so always use the state it returns. Single-threaded for now. |
 | `JaxBackend()` | `pip install "ketjet[jax]"` | The same results on JAX arrays. Its functions can be traced by JAX, which is what compilation, backprop and GPU execution build on. |
 
 ```python
@@ -118,7 +119,7 @@ from ketjet.backends import get_backend
 
 jax.config.update("jax_enable_x64", True)   # needed for complex128, see below
 
-backend = get_backend("jax")                 # or get_backend("numpy")
+backend = get_backend("jax")                 # or "numpy", or "native"
 bell.probs(backend=backend)                  # array([0.5, 0. , 0. , 0.5])
 bell.expval(Z(0) @ Z(1), backend=backend)    # 1.0
 ```
