@@ -7,6 +7,10 @@
 #include "doctest/doctest.h"
 #include "ketjet/kernels.hpp"
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace {
 
 template <typename T>
@@ -114,4 +118,29 @@ TEST_CASE("every 1- and 2-qubit placement matches the reference, double") {
 
 TEST_CASE("every 1- and 2-qubit placement matches the reference, float") {
     check_every_wire<float>(1e-4F);
+}
+
+TEST_CASE("a state above the threading threshold is the same on 1 and 4 threads") {
+    // ADR-0009 D5: no thread writes another's amplitudes, so the result is bit-for-bit the same.
+    // Without OpenMP this still checks the large-state loops under the sanitizers.
+    constexpr unsigned n = 15;
+    static_assert((std::uint64_t{1} << n) > ketjet::parallel_threshold);
+    std::mt19937_64 rng(704);
+    const auto start = random_values<double>(std::size_t{1} << n, rng);
+    const auto m1 = random_values<double>(4, rng);
+    const auto m2 = random_values<double>(16, rng);
+    std::vector<State<double>> results;
+    for (int threads : {1, 4}) {
+#ifdef _OPENMP
+        omp_set_num_threads(threads);
+#else
+        (void)threads;
+#endif
+        auto psi = start;
+        for (unsigned w = 0; w < n; ++w) ketjet::apply_1q(psi.data(), n, w, m1.data());
+        ketjet::apply_2q(psi.data(), n, 0, n - 1, m2.data());
+        ketjet::apply_2q(psi.data(), n, 7, 3, m2.data());
+        results.push_back(psi);
+    }
+    CHECK(results[0] == results[1]);
 }

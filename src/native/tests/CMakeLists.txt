@@ -15,6 +15,17 @@ option(KETJET_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitiz
 add_executable(native_tests main.cpp test_kernels.cpp test_build_info.cpp)
 target_include_directories(native_tests PRIVATE ../include ../third_party)
 
+# The kernels' threaded loops run under the sanitizers too, where OpenMP is available (QS-704).
+if(MSVC)
+  set(OpenMP_RUNTIME_MSVC "llvm")
+endif()
+find_package(OpenMP COMPONENTS CXX)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(native_tests PRIVATE OpenMP::OpenMP_CXX)
+elseif(NOT MSVC)
+  target_compile_options(native_tests PRIVATE -Wno-unknown-pragmas)
+endif()
+
 if(MSVC)
   target_compile_options(native_tests PRIVATE /W4 /Zc:__cplusplus)
 else()
