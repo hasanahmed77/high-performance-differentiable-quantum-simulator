@@ -10,6 +10,14 @@
 
 namespace ketjet {
 
+// Below this many amplitudes a kernel runs on one thread: starting threads costs more than it
+// saves (ADR-0009 D5; measured on the workstation in QS-704). OpenMP's `if` clause applies it.
+inline constexpr std::uint64_t parallel_threshold = std::uint64_t{1} << 14;
+
+// Every iteration of a kernel's loop reads and writes its own 2 or 4 amplitudes, and nothing is
+// summed across iterations, so a static schedule gives bit-for-bit the same state on any number
+// of threads (ADR-0009 D5). Built without OpenMP, the pragmas are ignored.
+
 // a * b written out. std::complex's operator* calls a library routine (__muldc3) to get infinities
 // and NaNs right, which makes a kernel several times slower; a state's amplitudes are finite.
 template <typename T>
@@ -30,8 +38,10 @@ void apply_1q(std::complex<T>* psi, unsigned n_wires, unsigned wire, const std::
     const std::uint64_t mask = std::uint64_t{1} << bit;
     const std::uint64_t pairs = std::uint64_t{1} << (n_wires - 1);
     const std::complex<T> m00 = m[0], m01 = m[1], m10 = m[2], m11 = m[3];
-    for (std::uint64_t k = 0; k < pairs; ++k) {
-        const std::uint64_t i0 = insert_zero_bit(k, bit);
+    const auto n_pairs = static_cast<std::int64_t>(pairs);
+#pragma omp parallel for schedule(static) if (2 * pairs >= parallel_threshold)
+    for (std::int64_t k = 0; k < n_pairs; ++k) {
+        const std::uint64_t i0 = insert_zero_bit(static_cast<std::uint64_t>(k), bit);
         const std::uint64_t i1 = i0 | mask;
         const std::complex<T> a = psi[i0];
         const std::complex<T> b = psi[i1];
@@ -52,8 +62,11 @@ void apply_2q(std::complex<T>* psi, unsigned n_wires, unsigned wire0, unsigned w
     const std::uint64_t mask0 = std::uint64_t{1} << bit0;
     const std::uint64_t mask1 = std::uint64_t{1} << bit1;
     const std::uint64_t quads = std::uint64_t{1} << (n_wires - 2);
-    for (std::uint64_t k = 0; k < quads; ++k) {
-        const std::uint64_t base = insert_zero_bit(insert_zero_bit(k, lo), hi);
+    const auto n_quads = static_cast<std::int64_t>(quads);
+#pragma omp parallel for schedule(static) if (4 * quads >= parallel_threshold)
+    for (std::int64_t k = 0; k < n_quads; ++k) {
+        const std::uint64_t base =
+            insert_zero_bit(insert_zero_bit(static_cast<std::uint64_t>(k), lo), hi);
         const std::uint64_t idx[4] = {base, base | mask1, base | mask0, base | mask0 | mask1};
         const std::complex<T> v[4] = {psi[idx[0]], psi[idx[1]], psi[idx[2]], psi[idx[3]]};
         for (int r = 0; r < 4; ++r) {

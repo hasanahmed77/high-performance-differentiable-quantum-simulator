@@ -53,6 +53,8 @@ STYLE: Final[dict[str, tuple[str, str, str]]] = {
     # per runner and never reassigned; ketjet's lines are solid, the other libraries' dashed, and
     # each has its own marker, so a line is never identified by colour alone.
     "ketjet-numpy": ("#2a78d6", "o", "-"),
+    "ketjet-native": ("#c2185b", "*", "-"),
+    "ketjet-native-1t": ("#6d6d6d", "h", "-"),
     "ketjet-jax": ("#eb6834", "s", "-"),
     "ketjet-jax-adjoint": ("#1baf7a", "D", "-"),
     "pennylane-default": ("#eda100", "v", "--"),

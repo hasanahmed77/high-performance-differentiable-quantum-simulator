@@ -8,6 +8,10 @@
 #include <cstdint>
 #include <stdexcept>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 #include "ketjet/build_info.hpp"
 #include "ketjet/kernels.hpp"
 
@@ -65,6 +69,29 @@ void bind_kernels(nb::module_& m) {
           "Apply a 4x4 matrix to two wires, in place; wire0 is the matrix's most significant bit.");
 }
 
+bool has_openmp() {
+#ifdef _OPENMP
+    return true;
+#else
+    return false;
+#endif
+}
+
+int get_num_threads() {
+#ifdef _OPENMP
+    return omp_get_max_threads();
+#else
+    return 1;
+#endif
+}
+
+void set_num_threads(int n) {
+    if (n < 1) throw std::invalid_argument("the thread count must be at least 1");
+#ifdef _OPENMP
+    omp_set_num_threads(n);
+#endif
+}
+
 }  // namespace
 
 NB_MODULE(_native, m) {
@@ -73,6 +100,11 @@ NB_MODULE(_native, m) {
           "The compiler that built this module, e.g. 'GCC 13.3'.");
     m.def("cxx_standard", [] { return ketjet::cxx_standard; },
           "The C++ standard this module was compiled as, e.g. 202002 for C++20.");
+    m.def("has_openmp", &has_openmp, "Whether this module was built with OpenMP.");
+    m.def("get_num_threads", &get_num_threads,
+          "The number of threads a large kernel uses; 1 without OpenMP.");
+    m.def("set_num_threads", &set_num_threads, nb::arg("n"),
+          "Set the number of threads; ignored without OpenMP.");
     bind_kernels<float>(m);
     bind_kernels<double>(m);
 }
