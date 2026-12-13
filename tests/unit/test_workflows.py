@@ -88,3 +88,18 @@ def test_only_unstarted_ci_jobs_are_retried_and_at_most_twice() -> None:
     step = job["steps"][0]
     assert "(.steps // []) | length > 0" in step["env"]["FILTER"]
     assert '[ "$started" -ne 0 ]' in step["run"]
+
+
+def test_the_cpp_tests_run_under_both_sanitizers_on_linux() -> None:
+    # ADR-0009 D6, QS-708: every change to the C++ runs its tests under ASan and UBSan.
+    native = _load("native.yml")
+    assert "src/native/**" in native["on"]["pull_request"]["paths"]
+    linux = [
+        entry
+        for entry in native["jobs"]["cpp-tests"]["strategy"]["matrix"]["include"]
+        if entry["os"] == "ubuntu-latest"
+    ]
+    assert [entry["sanitize"] for entry in linux] == ["ON"]
+    cmake = (WORKFLOWS.parents[1] / "src" / "native" / "tests" / "CMakeLists.txt").read_text()
+    assert "-fsanitize=address,undefined" in cmake
+    assert "-fno-sanitize-recover=all" in cmake

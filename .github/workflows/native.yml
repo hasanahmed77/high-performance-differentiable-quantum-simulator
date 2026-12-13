@@ -1,0 +1,45 @@
+name: Native
+
+# The native core's C++ unit tests (ADR-0009 D6, QS-708), on every change to the C++. On Linux
+# they run under AddressSanitizer and UndefinedBehaviorSanitizer; Windows and macOS build and run
+# them with their own compilers. The Python tests of the same code run in CI.
+on:
+  pull_request:
+    paths:
+      - src/native/**
+      - CMakeLists.txt
+      - .github/workflows/native.yml
+  push:
+    branches: [main]
+    paths:
+      - src/native/**
+      - CMakeLists.txt
+      - .github/workflows/native.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cpp-tests:
+    name: C++ tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux, ASan + UBSan", os: ubuntu-latest, sanitize: "ON" }
+          - { name: "Windows", os: windows-latest, sanitize: "OFF" }
+          - { name: "macOS", os: macos-latest, sanitize: "OFF" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure
+        run: cmake -S src/native/tests -B build/native-tests -DCMAKE_BUILD_TYPE=Debug -DKETJET_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build/native-tests --config Debug
+      - name: Test
+        run: ctest --test-dir build/native-tests -C Debug --output-on-failure
