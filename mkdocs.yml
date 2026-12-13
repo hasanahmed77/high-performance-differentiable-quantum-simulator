@@ -50,6 +50,7 @@ nav:
       - "ADR-0006: JAX backend": adr/0006-jax-backend.md
       - "ADR-0007: JAX batching, adjoint and GPU": adr/0007-jax-batching-adjoint-gpu.md
       - "ADR-0008: Benchmark methodology": adr/0008-benchmark-methodology.md
+      - "ADR-0009: Native core": adr/0009-native-core.md
   - Sprint reports:
       - "Sprint 00: Foundations": sprints/sprint-00.md
       - "Sprint 01: The engine": sprints/sprint-01.md
@@ -59,6 +60,7 @@ nav:
       - "Sprint 05: JAX backend I": sprints/sprint-05.md
       - "Sprint 06: JAX backend II and v0.2.0": sprints/sprint-06.md
       - "Sprint 07: Benchmarks": sprints/sprint-07.md
+      - "Sprint 08: Native core I": sprints/sprint-08.md
   - Development:
       - "Development": development.md
       - "GPU workstation": dev/gpu-workstation.md
