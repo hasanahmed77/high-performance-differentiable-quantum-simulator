@@ -14,6 +14,30 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(_native STABLE_ABI NB_STATIC src/native/module.cpp)
 target_include_directories(_native PRIVATE src/native/include)
 
+# Threads (ADR-0009 D5). MSVC's LLVM OpenMP runtime has OpenMP 3's unsigned and 64-bit loops.
+# Apple's clang has no OpenMP: Homebrew's libomp is used if it's installed, otherwise the module
+# is single-threaded and ketjet.native_info() says so.
+if(MSVC)
+  set(OpenMP_RUNTIME_MSVC "llvm")
+endif()
+if(APPLE AND NOT DEFINED OpenMP_ROOT)
+  execute_process(COMMAND brew --prefix libomp OUTPUT_VARIABLE homebrew_libomp
+                  OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(homebrew_libomp)
+    set(OpenMP_ROOT "${homebrew_libomp}")
+  endif()
+endif()
+find_package(OpenMP COMPONENTS CXX)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(_native PRIVATE OpenMP::OpenMP_CXX)
+  message(STATUS "ketjet: OpenMP ${OpenMP_CXX_VERSION}, multithreaded kernels")
+else()
+  message(STATUS "ketjet: no OpenMP, single-threaded kernels")
+  if(NOT MSVC)
+    target_compile_options(_native PRIVATE -Wno-unknown-pragmas)
+  endif()
+endif()
+
 if(MSVC)
   # MSVC reports __cplusplus as 199711L unless told otherwise.
   target_compile_options(_native PRIVATE /W4 /Zc:__cplusplus)

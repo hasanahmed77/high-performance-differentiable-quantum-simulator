@@ -16,3 +16,12 @@ def apply_1q(state: _Complex, matrix: _Complex, wire: int) -> None:
 
 def apply_2q(state: _Complex, matrix: _Complex, wire0: int, wire1: int) -> None:
     """Apply a 4x4 matrix to two wires, in place; ``wire0`` is the most significant bit."""
+
+def has_openmp() -> bool:
+    """Return whether this module was built with OpenMP."""
+
+def get_num_threads() -> int:
+    """Return the number of threads a large kernel uses; 1 without OpenMP."""
+
+def set_num_threads(n: int) -> None:
+    """Set the number of threads; ignored without OpenMP."""

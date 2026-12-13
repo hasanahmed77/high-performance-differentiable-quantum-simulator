@@ -26,6 +26,7 @@ Each benchmark runs on these **runners**:
   a Python loop.
 - `ketjet-jax`: the JAX backend, compiled, with JAX's own reverse mode for gradients and `jax.vmap` for batches.
 - `ketjet-jax-adjoint`: the same with `diff_method="adjoint"`, for the two gradient benchmarks.
+- `ketjet-native` and `ketjet-native-1t`: the native backend (C++ kernels, ADR-0009) as `ketjet-numpy` runs it, on one thread per core and on one thread. Each result records `ketjet.native_info()`: the compiler, whether OpenMP is built in, and the thread count.
 
 And the other simulators, on the CPU (QS-1103):
 

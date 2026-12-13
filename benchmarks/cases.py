@@ -5,6 +5,10 @@ oracle in complex128 (ADR-0008 D1). Runners:
 
 ``ketjet-numpy``
     The NumPy backend: ``Circuit.state()``, or ``gradients.grad(..., method="adjoint")``.
+``ketjet-native``
+    As ``ketjet-numpy``, on the native backend with one thread per core (QS-704).
+``ketjet-native-1t``
+    As ``ketjet-native``, on one thread: the two together show how the kernels scale.
 ``ketjet-jax``
     The JAX backend, compiled: ``compile_circuit(circuit)(x)``, or ``jax.grad`` of ``expval_fn``
     with backprop. Synchronized with ``block_until_ready``.
@@ -23,6 +27,7 @@ import numpy as np
 import numpy.typing as npt
 from tests.tolerances import Tolerance, tolerance_for  # one source of tolerances (§6.3)
 
+import ketjet
 from benchmarks.circuits import BENCHMARKS, GRADIENT_BENCHMARKS, QML_BATCH, Spec
 from benchmarks.libraries import (
     LIBRARY_RUNNERS,
@@ -32,8 +37,18 @@ from benchmarks.libraries import (
     supports,
 )
 from ketjet import gradients
+from ketjet.backends import Backend, NativeBackend
 
-KETJET_RUNNERS: Final = ("ketjet-numpy", "ketjet-jax", "ketjet-jax-adjoint")
+KETJET_RUNNERS: Final = (
+    "ketjet-numpy",
+    "ketjet-native",
+    "ketjet-native-1t",
+    "ketjet-jax",
+    "ketjet-jax-adjoint",
+)
+_DEFAULT_THREADS: Final = ketjet.native_info()["num_threads"]
+NATIVE_THREADS: Final = {"ketjet-native": None, "ketjet-native-1t": 1}
+"""Each native runner's thread count; ``None`` is one per core (OpenMP's default)."""
 RUNNERS: Final = (*KETJET_RUNNERS, *LIBRARY_RUNNERS)
 JAX_RUNNERS: Final = frozenset({"ketjet-jax", "ketjet-jax-adjoint"})
 DEVICES: Final = ("cpu", "gpu")
@@ -160,7 +175,9 @@ def _reference(benchmark: str, spec: Spec) -> npt.NDArray[Any]:
     return np.asarray(spec.bound().state())
 
 
-def _numpy_qml(spec: Spec, precision: str) -> Callable[[], npt.NDArray[np.float64]]:
+def _numpy_qml(
+    spec: Spec, precision: str, backend: Backend[Any] | None = None
+) -> Callable[[], npt.NDArray[np.float64]]:
     assert spec.observable is not None
     assert spec.inputs is not None
     observable, inputs, n = spec.observable, spec.inputs, spec.circuit.n_wires
@@ -169,22 +186,31 @@ def _numpy_qml(spec: Spec, precision: str) -> Callable[[], npt.NDArray[np.float6
         total = np.zeros(len(spec.values))
         for x in inputs:
             total += gradients.grad(
-                spec.circuit, observable, _qml_values(spec, x), dtype=precision
+                spec.circuit, observable, _qml_values(spec, x), backend=backend, dtype=precision
             )[n:]
         return total / len(inputs)
 
     return call
 
 
-def _numpy(case: Case, spec: Spec) -> Callable[[], Any]:
+def _numpy(case: Case, spec: Spec, backend: Backend[Any] | None = None) -> Callable[[], Any]:
     if case.benchmark == "vqe-grad":
         assert spec.observable is not None
         observable, values = spec.observable, _values(spec, spec.values)
-        return lambda: gradients.grad(spec.circuit, observable, values, dtype=case.precision)
+        return lambda: gradients.grad(
+            spec.circuit, observable, values, backend=backend, dtype=case.precision
+        )
     if case.benchmark == "qml-batch":
-        return _numpy_qml(spec, case.precision)
+        return _numpy_qml(spec, case.precision, backend)
     bound = spec.bound()
-    return lambda: bound.state(dtype=case.precision)
+    return lambda: bound.state(backend=backend, dtype=case.precision)
+
+
+def _native(case: Case, spec: Spec, info: dict[str, Any]) -> Callable[[], Any]:
+    threads = NATIVE_THREADS[case.runner]
+    ketjet.set_num_threads(threads if threads is not None else _DEFAULT_THREADS)
+    info["native"] = ketjet.native_info()
+    return _numpy(case, spec, NativeBackend())
 
 
 def _jax(case: Case, spec: Spec, info: dict[str, Any]) -> Callable[[], Any]:
@@ -246,6 +272,8 @@ def prepare(case: Case) -> Prepared:
         info["options"] = library_options(case.runner, case.precision)
     elif case.runner in JAX_RUNNERS:
         call = _jax(case, spec, info)
+    elif case.runner in NATIVE_THREADS:
+        call = _native(case, spec, info)
     else:
         call = _numpy(case, spec)
     return Prepared(call, _checker(reference, tolerance, case), info)
