@@ -1,7 +1,8 @@
 name: Release
 
 # Triggered by pushing a version tag (vX.Y.Z). Pipeline:
-#   build → TestPyPI → smoke-test install from TestPyPI (3 OSes) → [PO approval] → PyPI → GitHub Release
+#   wheels (wheels.yml: 5 platform wheels and the sdist) → check → TestPyPI
+#   → smoke-test install from TestPyPI (3 OSes) → [PO approval] → PyPI → GitHub Release
 # Publishing uses PyPI Trusted Publishing (OIDC): no API tokens or passwords are stored anywhere.
 
 on:
@@ -19,25 +20,39 @@ env:
   UV_FROZEN: "1"
 
 jobs:
-  build:
+  wheels:
     name: Build distributions
+    uses: ./.github/workflows/wheels.yml
+
+  build:
+    name: Check distributions
+    needs: wheels
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - run: uv build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/
+          merge-multiple: true
+      - name: Verify every platform's wheel and the sdist are there
+        run: |
+          ls -l dist/
+          wheels=$(ls dist/*.whl | wc -l)
+          if [ "$wheels" -ne 5 ] || [ "$(ls dist/*.tar.gz | wc -l)" -ne 1 ]; then
+            echo "::error::Expected 5 wheels and 1 sdist, got $wheels wheels"; exit 1
+          fi
       - name: Verify the tag matches the package version
         id: version
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          pkg=$(ls dist/*.whl | sed -E 's#dist/ketjet-([^-]+)-.*#\1#')
-          echo "tag=$tag package=$pkg"
-          if [ "$tag" != "$pkg" ]; then
-            echo "::error::Tag v$tag does not match package version $pkg"; exit 1
+          versions=$(ls dist/*.whl dist/*.tar.gz | sed -E 's#dist/ketjet-([^-]+)(-.*|\.tar\.gz)#\1#' | sort -u)
+          echo "tag=$tag package=$versions"
+          if [ "$tag" != "$versions" ]; then
+            echo "::error::Tag v$tag does not match package version(s) $versions"; exit 1
           fi
-          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+          echo "version=$versions" >> "$GITHUB_OUTPUT"
       - name: Verify the changelog has an entry for this version
         run: grep -qE "^## \[${{ steps.version.outputs.version }}\]" CHANGELOG.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -76,6 +91,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: environment/check_wheel.py
+          sparse-checkout-cone-mode: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Install ketjet from TestPyPI into a clean environment
         env:
@@ -87,7 +107,8 @@ jobs:
           # ketjet itself comes from TestPyPI with --no-deps; its dependencies come only from PyPI,
           # so a look-alike package on TestPyPI can never be installed (dependency confusion).
           for i in 1 2 3 4 5 6 7 8 9 10; do
-            uv pip install --python "$PY" --no-deps --no-cache \
+            # --only-binary: a wheel must exist for this platform; never build from the sdist.
+            uv pip install --python "$PY" --no-deps --no-cache --only-binary ketjet \
               --index-url https://test.pypi.org/simple/ "ketjet==$VERSION" && break
             echo "Not yet available on TestPyPI (attempt $i); retrying in 30s"; sleep 30
           done
@@ -111,6 +132,8 @@ jobs:
           assert importlib.resources.files("ketjet").joinpath("py.typed").is_file()
           print("ketjet", ketjet.__version__, "OK from TestPyPI")
           EOF
+      - name: Check the compiled core, its threads and its answers
+        run: '"$PY" environment/check_wheel.py'
       - name: Run a QNode on ketjet.qubit, with adjoint gradients
         run: |
           "$PY" - <<'EOF'

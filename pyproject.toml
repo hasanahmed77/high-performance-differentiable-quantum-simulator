@@ -131,6 +131,27 @@ sdist.include = [
 provider = "scikit_build_core.metadata.regex"
 input = "src/ketjet/__init__.py"
 
+# --------------------------------------------------------------------------- cibuildwheel
+# Prebuilt wheels (QS-709, .github/workflows/wheels.yml): one stable-ABI wheel per platform covers
+# Python 3.12 and later (ADR-0009 D2), so only cp312 is built. Each wheel bundles its OpenMP
+# runtime and is checked in a clean environment by environment/check_wheel.py.
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+archs = ["native"]
+test-command = "python {project}/environment/check_wheel.py"
+
+[tool.cibuildwheel.macos]
+# Apple's clang has no OpenMP, so Homebrew's libomp is built against and delocate bundles it.
+# Homebrew builds it for the runner's own macOS version, so the wheel can't claim an older one:
+# wheels.yml sets MACOSX_DEPLOYMENT_TARGET to that version.
+before-all = "brew install libomp"
+
+[tool.cibuildwheel.windows]
+# delvewheel copies the OpenMP runtime (vcomp140.dll) into the wheel; nothing else is bundled.
+before-build = "pip install delvewheel"
+repair-wheel-command = "delvewheel repair -w {dest_dir} {wheel}"
+
 # --------------------------------------------------------------------------- ruff
 [tool.ruff]
 line-length = 100

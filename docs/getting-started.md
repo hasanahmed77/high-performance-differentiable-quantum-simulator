@@ -16,12 +16,13 @@ CI tests both ends of every range: the lowest versions on Python 3.12, and the l
 ## Install
 
 ```bash
-pip install ketjet                 # the simulator; needs only NumPy
+pip install ketjet                 # the simulator, with its compiled core; needs only NumPy
 pip install "ketjet[pennylane]"    # plus the PennyLane device, see "PennyLane device"
 pip install "ketjet[jax]"          # plus the JAX backend, see "Backends"
 ```
 
-The latest development version installs from source:
+Prebuilt wheels cover Linux (x86_64, aarch64), macOS (arm64, x86_64) and Windows (x86_64), so no compiler is
+needed. The latest development version installs from source, which needs a C++20 compiler:
 
 ```bash
 pip install git+https://github.com/hasanahmed77/high-performance-differentiable-quantum-simulator.git
