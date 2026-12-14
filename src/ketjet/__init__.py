@@ -7,7 +7,7 @@ from ketjet.circuit import Circuit
 from ketjet.statevector import MAX_QUBITS, state_nbytes, zero_state
 from ketjet.threads import native_info, set_num_threads
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "MAX_QUBITS",
