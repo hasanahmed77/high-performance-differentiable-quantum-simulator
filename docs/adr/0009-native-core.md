@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted: approved by the PO on 2026-12-09 in #174 |
+| **Status** | Accepted: approved by the PO on 2026-12-09 in #174. D5 amended in QS-709 (Windows' OpenMP runtime) |
 | **Date** | 2026-12-01 |
 | **Deciders** | Product Owner / Architect |
 | **Related stories** | QS-701 (this ADR); QS-702 (build), QS-703 (kernels), QS-704 (threads), QS-708 (C++ tests); later QS-705 (SIMD), QS-706 (specialized kernels), QS-707 (native adjoint), QS-709 (wheels), and the CUDA backend (Sprints 12–13) |
@@ -142,8 +142,11 @@ asks for it.
   defaults to OpenMP's default (all cores). `ketjet.native_info()` reports whether OpenMP is compiled in and the
   current count.
 - **macOS:** Apple's clang has no OpenMP. CMake uses Homebrew's `libomp` when it finds it; otherwise the build is
-  single-threaded and `native_info()` says so. **Windows:** MSVC with `/openmp:llvm`, the version with OpenMP 3
-  features.
+  single-threaded and `native_info()` says so. **Windows:** MSVC's own OpenMP 2.0 runtime (`/openmp`,
+  `vcomp140.dll`). The kernels' loops use signed 64-bit indices, which OpenMP 2.0 supports. (Amended in QS-709:
+  the first draft chose `/openmp:llvm` for OpenMP 3 features the kernels don't use, and its runtime isn't one
+  that may be shipped inside a wheel.) **Wheels** (QS-709) bundle their OpenMP runtime: `libgomp` on Linux,
+  Homebrew's `libomp` on macOS, and `vcomp140.dll` on Windows.
 - Reductions (probabilities, expectation values), when they move to C++ in Sprint 9, must use a fixed chunking so
   that they too don't depend on the thread count.
 
@@ -166,7 +169,8 @@ asks for it.
   measures the build time and caches it if it's over a minute a job.
 - **Negative:** until Sprint 9, the native backend's measurements and gradients run at NumPy's speed, so G3 can't
   be judged on gradient benchmarks yet.
-- **Negative:** macOS runs single-threaded unless `libomp` is installed.
+- **Negative:** a build from source on macOS runs single-threaded unless `libomp` is installed. The macOS
+  wheels bundle it, but Homebrew builds it for the runner's own macOS version, so they need that version or later.
 - **Follow-ups:** QS-702 (build), QS-703 (kernels), QS-704 (threads and the single-thread threshold), QS-708 (C++
   tests); Sprint 9's QS-705, QS-706, QS-707 and QS-709; the "consumed input" check (D3) in QS-703.
 

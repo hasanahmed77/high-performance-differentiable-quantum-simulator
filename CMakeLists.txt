@@ -14,12 +14,10 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(_native STABLE_ABI NB_STATIC src/native/module.cpp)
 target_include_directories(_native PRIVATE src/native/include)
 
-# Threads (ADR-0009 D5). MSVC's LLVM OpenMP runtime has OpenMP 3's unsigned and 64-bit loops.
-# Apple's clang has no OpenMP: Homebrew's libomp is used if it's installed, otherwise the module
-# is single-threaded and ketjet.native_info() says so.
-if(MSVC)
-  set(OpenMP_RUNTIME_MSVC "llvm")
-endif()
+# Threads (ADR-0009 D5). On Windows, MSVC's own OpenMP 2.0 runtime (vcomp140.dll): the kernels'
+# loops use signed 64-bit indices, which it supports, and unlike the LLVM runtime it may be shipped
+# inside a wheel (QS-709). Apple's clang has no OpenMP: Homebrew's libomp is used if it's
+# installed, otherwise the module is single-threaded and ketjet.native_info() says so.
 if(APPLE AND NOT DEFINED OpenMP_ROOT)
   execute_process(COMMAND brew --prefix libomp OUTPUT_VARIABLE homebrew_libomp
                   OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

@@ -103,3 +103,32 @@ def test_the_cpp_tests_run_under_both_sanitizers_on_linux() -> None:
     cmake = (WORKFLOWS.parents[1] / "src" / "native" / "tests" / "CMakeLists.txt").read_text()
     assert "-fsanitize=address,undefined" in cmake
     assert "-fno-sanitize-recover=all" in cmake
+
+
+def test_wheels_are_built_and_checked_for_every_platform() -> None:
+    # QS-709: one wheel per platform, each checked in a clean environment before release.
+    wheels = _load("wheels.yml")
+    assert {"pull_request", "workflow_dispatch", "workflow_call"} <= set(wheels["on"])
+    assert "src/native/**" in wheels["on"]["pull_request"]["paths"]
+    platforms = {e["os"] for e in wheels["jobs"]["wheel"]["strategy"]["matrix"]["include"]}
+    assert platforms == {
+        "ubuntu-latest",
+        "ubuntu-24.04-arm",
+        "macos-latest",
+        "macos-15-intel",
+        "windows-latest",
+    }
+    pyproject = (WORKFLOWS.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'build = "cp312-*"' in pyproject  # stable ABI: one build per platform (ADR-0009 D2)
+    assert "environment/check_wheel.py" in pyproject
+
+
+def test_the_release_publishes_the_checked_wheels_and_never_builds_from_source() -> None:
+    release = _load("release.yml")
+    assert release["jobs"]["wheels"]["uses"] == "./.github/workflows/wheels.yml"
+    assert release["jobs"]["build"]["needs"] == "wheels"
+    smoke = release["jobs"]["smoke-testpypi"]
+    install = next(s for s in smoke["steps"] if s.get("name", "").startswith("Install"))
+    assert "--only-binary ketjet" in install["run"]
+    assert any("check_wheel.py" in s.get("run", "") for s in smoke["steps"])
+    assert release["jobs"]["publish-pypi"]["environment"]["name"] == "pypi"  # the PO's approval
