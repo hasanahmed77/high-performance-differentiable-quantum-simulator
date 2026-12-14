@@ -59,7 +59,8 @@ def test_native_ops_describes_what_runs_in_cxx() -> None:
         "gates on 1 wire",
         "gates on 2 wires, controls included",
     )
-    assert len(NativeBackend.native_ops()) == 4
+    assert len(NativeBackend.native_ops()) == 5
+    assert NativeBackend.native_ops()[-1] == "the adjoint gradient"
 
 
 def _every_gate_on_two_wires() -> list[Operation]:

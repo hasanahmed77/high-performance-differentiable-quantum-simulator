@@ -109,6 +109,13 @@ void apply_controlled_1q(State<T> state, Matrix<T> matrix, unsigned control, boo
 }
 
 template <typename T>
+double inner_re(Phases<T> a, Phases<T> b) {
+    if (a.shape(0) != b.shape(0)) throw std::invalid_argument("the states have different lengths");
+    nb::gil_scoped_release release;
+    return ketjet::inner_re(a.data(), b.data(), a.shape(0));
+}
+
+template <typename T>
 void bind_kernels(nb::module_& m) {
     // noconvert: a state of the wrong type is an error, never a silent copy (ADR-0009 D3).
     m.def("apply_1q", &apply_1q<T>, nb::arg("state").noconvert(), nb::arg("matrix").noconvert(),
@@ -129,6 +136,8 @@ void bind_kernels(nb::module_& m) {
           nb::arg("target"),
           "Apply a 2x2 matrix to the target wire where the control wire is control_value, in "
           "place.");
+    m.def("inner_re", &inner_re<T>, nb::arg("a").noconvert(), nb::arg("b").noconvert(),
+          "Re <a|b>, the same on any number of threads.");
 }
 
 bool has_openmp() {
