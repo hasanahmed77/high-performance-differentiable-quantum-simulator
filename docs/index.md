@@ -3,7 +3,8 @@
 **A high-performance differentiable quantum statevector simulator, usable as a PennyLane device.**
 
 !!! warning "Alpha"
-    The current release is **v0.2.0**: the NumPy reference simulator and a JAX backend, as a PennyLane device.
+    The current release is **v0.3.0**: the NumPy reference simulator, a JAX backend and a native C++ backend,
+    as a PennyLane device.
     The API can still change before v1.0.0. This site grows with every sprint.
 
 ## What it is
@@ -22,10 +23,11 @@ three goals, in order:
 | Area | Features | Release |
 |---|---|---|
 | Core | Circuit API, gate library, measurements, sampling | v0.1.0 |
-| Gradients | Adjoint (O(1) memory), parameter-shift, backprop via JAX | v0.1.0 – v0.2.0 |
+| Gradients | Adjoint (O(1) memory), parameter-shift, backprop via JAX, native adjoint | v0.1.0 – v0.3.0 |
 | PennyLane | `qml.device("ketjet.qubit", wires=n)` | v0.1.0 |
 | JAX | `jit`, `vmap` batching, GPU | v0.2.0 |
-| Native | C++ kernels, SIMD, OpenMP, prebuilt wheels | v0.3.0 |
+| Native | C++ kernels, OpenMP, prebuilt wheels | v0.3.0 |
+| | SIMD kernels | v0.4.0 |
 | Optimization | Gate fusion with autotuning | v0.4.0 |
 | GPU | CUDA backend | v0.5.0 |
 
