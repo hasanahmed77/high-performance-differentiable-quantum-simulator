@@ -142,10 +142,10 @@ archs = ["native"]
 test-command = "python {project}/environment/check_wheel.py"
 
 [tool.cibuildwheel.macos]
-# Apple's clang has no OpenMP, so Homebrew's libomp is built against and delocate bundles it.
-# Homebrew builds it for the runner's own macOS version, so the wheel can't claim an older one:
-# wheels.yml sets MACOSX_DEPLOYMENT_TARGET to that version.
-before-all = "brew install libomp"
+# Apple's clang has no OpenMP: libomp is built from a pinned LLVM release for the wheel's minimum
+# macOS version, then delocate bundles it. Homebrew has no prebuilt Intel packages any more.
+before-all = "bash environment/build_libomp.sh"
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0", OpenMP_ROOT = "/tmp/ketjet-libomp" }
 
 [tool.cibuildwheel.windows]
 # delvewheel copies the OpenMP runtime (vcomp140.dll) into the wheel; nothing else is bundled.

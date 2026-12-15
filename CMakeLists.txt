@@ -16,9 +16,10 @@ target_include_directories(_native PRIVATE src/native/include)
 
 # Threads (ADR-0009 D5). On Windows, MSVC's own OpenMP 2.0 runtime (vcomp140.dll): the kernels'
 # loops use signed 64-bit indices, which it supports, and unlike the LLVM runtime it may be shipped
-# inside a wheel (QS-709). Apple's clang has no OpenMP: Homebrew's libomp is used if it's
-# installed, otherwise the module is single-threaded and ketjet.native_info() says so.
-if(APPLE AND NOT DEFINED OpenMP_ROOT)
+# inside a wheel (QS-709). Apple's clang has no OpenMP: the libomp in OpenMP_ROOT is used if that's
+# set (the wheels build one, environment/build_libomp.sh), else Homebrew's if it's installed;
+# without either the module is single-threaded and ketjet.native_info() says so.
+if(APPLE AND NOT DEFINED OpenMP_ROOT AND NOT DEFINED ENV{OpenMP_ROOT})
   execute_process(COMMAND brew --prefix libomp OUTPUT_VARIABLE homebrew_libomp
                   OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
   if(homebrew_libomp)
