@@ -122,3 +122,9 @@ there; `qml-batch` still outside, and published either way.
    yes, with AVX-512 as a later story if a machine with it turns up.
 4. **Decide where native batching goes** (`qml-batch`, above). My suggestion: a new story in Sprint 11 (tuning), after
    gate fusion, so v0.3.0 publishes the gap and v0.4.0 closes it.
+
+**PO decision on action 4 (2026-12-15), after the demo run:** native batching goes to Sprint 11 as QS-710. The
+PO also added QS-1110, an end-to-end QML training benchmark against PennyLane with `lightning.qubit`, as Sprint
+11's demo. The aim is both a showcase of the engineering and a reason for quantum-ML users to pick ketjet: the
+demo showed the native backend within 1.5 times of `lightning.qubit` but not ahead of it, so raw circuit speed
+alone doesn't make the case. Nothing else in the plan changes. QS-705 (SIMD) moves to Sprint 11 if it fits.
