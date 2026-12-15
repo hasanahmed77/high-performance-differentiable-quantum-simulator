@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed: for the PO's review in the Sprint 10 plan |
+| **Status** | Accepted: approved by the PO on 2026-12-15 in #193 |
 | **Date** | 2026-12-15 |
 | **Deciders** | Product Owner / Architect |
 | **Related stories** | QS-801 (this ADR); QS-802 (pass framework), QS-803 (greedy fusion), QS-804 (fast paths), QS-805 (gradients), QS-207 (`QubitUnitary`); later QS-806 (autotuning) and QS-807 (the fusion-size sweep) |

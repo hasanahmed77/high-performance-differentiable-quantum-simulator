@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Planned, waiting for the PO's approval in this PR |
-| **Started** | When this plan merges |
+| **Status** | In progress |
+| **Started** | 2026-12-15 |
 | **Milestone** | `Sprint 10 – Gate fusion` |
 | **Sprint goal** | Gate fusion that provably keeps results and gradients: a compiler pass groups neighbouring gates into blocks, on every backend, for trainable circuits too, without losing the diagonal and permutation fast paths. It's measured on the suite with fusion on and off. |
 
@@ -11,7 +11,7 @@
 
 | ID | Story | Pts | Depends on | PR |
 |---|---|---|---|---|
-| QS-801 | ADR: the fusion strategy (ADR-0010, proposed in this PR) | 2 | n/a | this PR |
+| QS-801 | ADR: the fusion strategy (ADR-0010) | 2 | n/a | #193 |
 | QS-802 | A compiler-pass framework over the IR | 3 | QS-801 | |
 | QS-207 | Arbitrary unitary gates (`QubitUnitary`), with an optional unitarity check | 2 | n/a | |
 | QS-803 | Greedy gate fusion with a configurable largest block `k` | 5 | QS-802 | |
@@ -96,3 +96,7 @@ The `-fused` runners are new in QS-803. Expected, as estimates to be checked:
    it's accepted. The main choice is Option C: trainable gates fuse too, and gradients stay exact.
 3. **Decide QS-705's scope** (carried over from Sprint 9): AVX2 and NEON only, without AVX-512, since nothing here
    can run AVX-512. My suggestion: yes.
+
+**PO decisions (2026-12-15), on all three:** the plan is approved; ADR-0010 is accepted as proposed (Option C,
+blocks that keep their gates); and QS-705's scope is AVX2 and NEON only, without AVX-512, which can become a later
+story if a machine with it turns up.
