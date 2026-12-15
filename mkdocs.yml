@@ -51,6 +51,7 @@ nav:
       - "ADR-0007: JAX batching, adjoint and GPU": adr/0007-jax-batching-adjoint-gpu.md
       - "ADR-0008: Benchmark methodology": adr/0008-benchmark-methodology.md
       - "ADR-0009: Native core": adr/0009-native-core.md
+      - "ADR-0010: Gate fusion": adr/0010-gate-fusion.md
   - Sprint reports:
       - "Sprint 00: Foundations": sprints/sprint-00.md
       - "Sprint 01: The engine": sprints/sprint-01.md
@@ -62,6 +63,7 @@ nav:
       - "Sprint 07: Benchmarks": sprints/sprint-07.md
       - "Sprint 08: Native core I": sprints/sprint-08.md
       - "Sprint 09: Native core II and v0.3.0": sprints/sprint-09.md
+      - "Sprint 10: Gate fusion": sprints/sprint-10.md
   - Development:
       - "Development": development.md
       - "GPU workstation": dev/gpu-workstation.md

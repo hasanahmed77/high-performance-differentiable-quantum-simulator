@@ -632,13 +632,13 @@ docs deployed, a sprint report and a retro. Test focus lists the test types that
 
 ### Sprint 10: Gate fusion
 **Goal:** Fusion that is provably result-preserving and gradient-preserving.
-**Stories:** QS-801, 802, 803, 804, 805
+**Stories:** QS-801, 802, 803, 804, 805, 207 (moved from Sprint 11: a fused block and a user's matrix are applied the same way); QS-705 (SIMD) as the stretch
 **Test focus:** Property tests (fused ≡ unfused on random circuits); gradient equality with fusion on/off; regression tests on canonical circuits.
 **Demo:** The same circuit before and after fusion, with the speedup.
 
 ### Sprint 11: Tuning, roofline and **v0.4.0**
 **Goal:** Know where the speed limit is, and get close to it on CPU.
-**Stories:** QS-806, 807, 1106 (CPU part), 1107, 1204 (v1 draft), 206, 207, 710, 1110; QS-705 (SIMD, carried over from Sprint 9's stretch) if it fits
+**Stories:** QS-806, 807, 1106 (CPU part), 1107, 1204 (v1 draft), 206, 710, 1110; QS-705 (SIMD) if Sprint 10's stretch didn't finish it
 **Test focus:** Autotuner tests; batched results equal unbatched ones; performance-regression baselines reset with justification.
 **Demo:** The end-to-end QML training benchmark (QS-1110), against PennyLane with `lightning.qubit`.
 **Release:** **v0.4.0**, gate fusion and autotuning, plus the first performance report.
