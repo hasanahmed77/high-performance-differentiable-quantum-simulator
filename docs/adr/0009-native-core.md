@@ -146,7 +146,10 @@ asks for it.
   `vcomp140.dll`). The kernels' loops use signed 64-bit indices, which OpenMP 2.0 supports. (Amended in QS-709:
   the first draft chose `/openmp:llvm` for OpenMP 3 features the kernels don't use, and its runtime isn't one
   that may be shipped inside a wheel.) **Wheels** (QS-709) bundle their OpenMP runtime: `libgomp` on Linux,
-  Homebrew's `libomp` on macOS, and `vcomp140.dll` on Windows.
+  `libomp` on macOS, and `vcomp140.dll` on Windows. The macOS `libomp` is built from a pinned LLVM release by
+  `environment/build_libomp.sh`, for macOS 11 and later. (Amended after v0.3.0: the wheels first used
+  Homebrew's, which has no prebuilt Intel packages any more, so it compiled LLVM and the job overran its time
+  limit; Homebrew's also tied the wheel to the runner's own macOS version.)
 - Reductions (probabilities, expectation values), when they move to C++ in Sprint 9, must use a fixed chunking so
   that they too don't depend on the thread count.
 
@@ -169,8 +172,8 @@ asks for it.
   measures the build time and caches it if it's over a minute a job.
 - **Negative:** until Sprint 9, the native backend's measurements and gradients run at NumPy's speed, so G3 can't
   be judged on gradient benchmarks yet.
-- **Negative:** a build from source on macOS runs single-threaded unless `libomp` is installed. The macOS
-  wheels bundle it, but Homebrew builds it for the runner's own macOS version, so they need that version or later.
+- **Negative:** a build from source on macOS runs single-threaded unless `libomp` is installed (Homebrew's, or
+  one in `OpenMP_ROOT`). The macOS wheels bundle their own and need macOS 11 or later.
 - **Follow-ups:** QS-702 (build), QS-703 (kernels), QS-704 (threads and the single-thread threshold), QS-708 (C++
   tests); Sprint 9's QS-705, QS-706, QS-707 and QS-709; the "consumed input" check (D3) in QS-703.
 

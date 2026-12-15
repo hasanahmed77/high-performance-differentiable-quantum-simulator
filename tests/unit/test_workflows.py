@@ -4,6 +4,7 @@ They're read as YAML: a test can't run a scheduled workflow, but it can check it
 permissions and threshold.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +122,22 @@ def test_wheels_are_built_and_checked_for_every_platform() -> None:
     pyproject = (WORKFLOWS.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     assert 'build = "cp312-*"' in pyproject  # stable ABI: one build per platform (ADR-0009 D2)
     assert "environment/check_wheel.py" in pyproject
+
+
+def test_the_macos_wheels_bundle_a_pinned_libomp_not_homebrews() -> None:
+    # Homebrew has no prebuilt Intel packages, so `brew install libomp` compiled LLVM and the
+    # v0.3.0 release's Intel wheel overran its time limit. libomp is built from a pinned commit.
+    root = WORKFLOWS.parents[1]
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "brew install" not in pyproject
+    assert 'before-all = "bash environment/build_libomp.sh"' in pyproject
+    assert 'MACOSX_DEPLOYMENT_TARGET = "11.0"' in pyproject  # fixed, not the runner's own version
+    script = (root / "environment" / "build_libomp.sh").read_text(encoding="utf-8")
+    commit = re.search(r"^llvm_commit=([0-9a-f]{40})\b", script, re.MULTILINE)
+    assert commit is not None
+    assert "rev-parse HEAD" in script
+    assert '!= "$llvm_commit"' in script
+    assert "environment/build_libomp.sh" in _load("wheels.yml")["on"]["pull_request"]["paths"]
 
 
 def test_the_release_publishes_the_checked_wheels_and_never_builds_from_source() -> None:

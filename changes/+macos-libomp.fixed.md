@@ -1,0 +1,1 @@
+Built the macOS wheels' OpenMP runtime, libomp, from a pinned LLVM release instead of installing Homebrew's, which no longer has prebuilt Intel packages: the Intel wheel no longer risks running past its time limit, and the macOS wheels now install on macOS 11 and later rather than only on the build machine's own version.
