@@ -493,6 +493,7 @@ Tolerances live in one module (`tests/tolerances.py`) and are never loosened inl
 | QS-707 | As a researcher, I want native adjoint differentiation | P0 | 5 | Matches the NumPy adjoint; memory test |
 | QS-708 | As a maintainer, I want C++ unit tests and ASan/UBSan in CI | P0 | 3 | `native.yml` green with sanitizers |
 | QS-709 | As a user, I want prebuilt wheels (cibuildwheel) for Linux x86_64/aarch64, macOS arm64/x86_64 and Windows | P0 | 5 | Wheels install in clean venvs with no compiler |
+| QS-710 | As a researcher, I want the native backend to run a batch of parameter sets in one call, in C++ (added by the PO in Sprint 9's demo: `qml-batch` is the one benchmark outside G3) | P1 | 5 | Each batch member equals its own run; `qml-batch` within 1.5× of `lightning.qubit`, published either way |
 
 ### E8: Circuit optimization (gate fusion)
 
@@ -540,6 +541,7 @@ Tolerances live in one module (`tests/tolerances.py`) and are never loosened inl
 | QS-1106 | As the PO, I want a roofline analysis (CPU + GPU) of the kernels | P1 | 5 | Measured bandwidth vs peak (STREAM / Nsight Compute); plot + explanation |
 | QS-1107 | As the PO, I want a profiling and optimization report: memory, fusion, batching, threading | P0 | 3 | `docs/performance.md` with before/after numbers |
 | QS-1108 | As the PO, I want to know how many qubits the JAX backend fits on the GPU, for each gradient method and precision | P1 | 2 | Measured on the RTX 4060; §4.5 corrected |
+| QS-1110 | As the PO, I want an end-to-end QML training benchmark: a batch of inputs, gradients and optimizer steps, timed as a whole, on ketjet's runners against PennyLane with `lightning.qubit` and with `default.qubit` + JAX (added by the PO in Sprint 9's demo, to measure the work the vision names) | P1 | 3 | One command; same model, data and steps for every runner, checked to agree; published with the losses |
 
 ### E12: Docs, release and community
 
@@ -555,7 +557,7 @@ Tolerances live in one module (`tests/tolerances.py`) and are never loosened inl
 | QS-1208 | As the PO, I want an upstream contribution to PennyLane or Lightning | P1 | 5 | PR opened (merge is a bonus) |
 | QS-1209 | As the PO, I want outreach to get a first external user or contributor (PennyLane forum, discussion, `good first issue`s) | P2 | 3 | ≥5 good first issues labelled; announcement posted |
 
-**Backlog totals:** 95 stories across 12 epics. Every story except QS-308 (deferred, P3) is scheduled in §8. Each sprint's selection is confirmed at sprint planning.
+**Backlog totals:** 97 stories across 12 epics. Every story except QS-308 (deferred, P3) is scheduled in §8. Each sprint's selection is confirmed at sprint planning.
 
 ---
 
@@ -636,8 +638,9 @@ docs deployed, a sprint report and a retro. Test focus lists the test types that
 
 ### Sprint 11: Tuning, roofline and **v0.4.0**
 **Goal:** Know where the speed limit is, and get close to it on CPU.
-**Stories:** QS-806, 807, 1106 (CPU part), 1107, 1204 (v1 draft), 206, 207
-**Test focus:** Autotuner tests; performance-regression baselines reset with justification.
+**Stories:** QS-806, 807, 1106 (CPU part), 1107, 1204 (v1 draft), 206, 207, 710, 1110; QS-705 (SIMD, carried over from Sprint 9's stretch) if it fits
+**Test focus:** Autotuner tests; batched results equal unbatched ones; performance-regression baselines reset with justification.
+**Demo:** The end-to-end QML training benchmark (QS-1110), against PennyLane with `lightning.qubit`.
 **Release:** **v0.4.0**, gate fusion and autotuning, plus the first performance report.
 
 ### Sprint 12: CUDA backend I
