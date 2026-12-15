@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Planned, waiting for the PO's approval in this PR |
+| **Status** | Done |
 | **Started** | 2026-12-14 |
+| **Finished** | 2026-12-15 |
 | **Milestone** | `Sprint 09 – Native core II` |
 | **Sprint goal** | A fast native CPU backend with its own adjoint, shipped as v0.3.0 with prebuilt wheels: specialized kernels bring the QFT and CNOT layers within 1.5 times of `lightning.qubit` (goal G3), the adjoint gradient runs in C++, and `pip install ketjet` needs no compiler on Linux, macOS or Windows. |
 
@@ -11,10 +12,10 @@
 
 | ID | Story | Pts | Depends on | PR |
 |---|---|---|---|---|
-| QS-706 | Native specialized kernels: diagonal, permutation and controlled | 5 | n/a | |
-| QS-707 | Native adjoint differentiation | 5 | n/a | |
-| QS-709 | Prebuilt wheels (cibuildwheel) for Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows | 5 | n/a | |
-| QS-705 | **Stretch:** SIMD kernels (AVX2 on x86, NEON on ARM) with runtime dispatch | 8 | QS-706 | |
+| QS-706 | Native specialized kernels: diagonal, permutation and controlled | 5 | n/a | #185 |
+| QS-707 | Native adjoint differentiation | 5 | n/a | #186 |
+| QS-709 | Prebuilt wheels (cibuildwheel) for Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows | 5 | n/a | #187, #189 |
+| QS-705 | **Stretch:** SIMD kernels (AVX2 on x86, NEON on ARM) with runtime dispatch | 8 | QS-706 | Not started; moved to Sprint 11 |
 | | **Total** | **23** (15 committed + 8 stretch) | | |
 
 **Release:** v0.3.0, after QS-709, through the existing `release.yml` (TestPyPI, smoke test, then PyPI with the
@@ -128,3 +129,119 @@ PO also added QS-1110, an end-to-end QML training benchmark against PennyLane wi
 11's demo. The aim is both a showcase of the engineering and a reason for quantum-ML users to pick ketjet: the
 demo showed the native backend within 1.5 times of `lightning.qubit` but not ahead of it, so raw circuit speed
 alone doesn't make the case. Nothing else in the plan changes. QS-705 (SIMD) moves to Sprint 11 if it fits.
+
+## Sprint review
+
+**Was the goal met? Mostly.** All three committed stories and the release are done:
+- The native backend picks a specialized kernel for each gate.
+- Its adjoint gradient runs in C++.
+- v0.3.0 is on PyPI, with wheels for five platforms, so `pip install ketjet` needs no compiler.
+
+G3 was met on six of seven benchmarks: native is within 1.5 times of `lightning.qubit` on all but `qml-batch` (2.35
+times). The QFT and CNOT layers, the two the goal named, are inside it: the QFT is 1.4 times *faster* than
+`lightning.qubit`. The SIMD stretch wasn't started.
+
+| ID | Outcome |
+|---|---|
+| QS-706 | ✅ Done (#185): diagonal, permutation and controlled kernels, chosen per gate by `NativeBackend.kernel_for`. Every gate matches the NumPy oracle, and CZ is checked bit for bit. At 20 qubits the QFT went from 404 to 145 ms, and CNOT layers from 206 to 134 ms |
+| QS-707 | ✅ Done (#186): the adjoint gradient runs on the native kernels, with a fixed-chunk reduction (`inner_re`), so the gradient is the same bit for bit on 1, 2 and 6 threads. It holds at most six states at depth 20 and 500. The VQE gradient went from 6,999 to 2,631 ms, and the batched QML gradient from 4,358 to 902 ms |
+| QS-709 | ✅ Done (#187, #189): wheels for Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows. Each is checked in a clean environment by `environment/check_wheel.py` (OpenMP on, threads, and states and gradients against NumPy). The release builds them, smoke-tests them from TestPyPI on three OSes, and never builds from source. #189 replaced Homebrew's libomp, which made the Intel Mac job overrun (below) |
+| v0.3.0 | ✅ Released (#188): tagged on 2026-12-14 and published to PyPI on 2026-12-15 with the PO's approval. A clean install from PyPI passed `check_wheel.py` |
+| QS-705 | ❌ Stretch, not started. A quick test showed AVX2 alone gives 1.2 times on one thread. It moves to Sprint 11 if it fits |
+
+### What the numbers say
+
+All figures are from the 2026-12-15 run, on CPU, in complex128 (`docs/benchmarks.md`, "The native backend against the
+other simulators"), under the steady setup.
+
+- **G3 is met on six of seven benchmarks, and missed on `qml-batch`** (2.35 times `lightning.qubit`): native runs a
+  batch one circuit at a time. That's QS-710, now in Sprint 11. Native beats `default.qubit` everywhere, by 3.3 to
+  12.8 times.
+- **Passing G3 isn't winning.** Native is 1.2 to 1.3 times slower than `lightning.qubit` on `random`, `gate-cnot` and
+  `vqe-grad`, and 1.7 to 2.6 times slower than Qiskit Aer on gate layers, where Aer fuses gates. The PO asked why
+  anyone would choose ketjet at that speed. The answer is Sprint 11's new QML training benchmark (QS-1110), and the
+  PO's decision above.
+- **The QFT is the one clear win:** 1.4 times faster than `lightning.qubit` and level with Aer, because a controlled
+  phase now touches only a quarter of the state.
+- **Gradients use the native kernels and threads now.** `vqe-grad` is 2.7 times faster than NumPy and 1.9 times faster
+  on 6 threads than on one. In Sprint 8 it didn't speed up at all.
+
+### Test results (sprint-level DoD, plan.md §5.3)
+
+Run on `main` at `cbcf3a0`, in the `ketjet-gpu` image on the workstation, except where CI is named.
+
+| Suite | Result |
+|---|---|
+| Full CPU suite | ✅ 2,460 passed, 43 skipped, with the GPU hidden (158 more tests than Sprint 8, from QS-706, 707 and 709). The skips are Sprint 8's: comparison tests whose libraries are in the `bench` group, purity tests the in-place backends skip by design, and modules that run in CI's conformance job |
+| **GPU suite** | ✅ 44 of 44 on the RTX 4060 (driver 610.88) |
+| `check_gpu.py` | ✅ All checks passed; complex64 2.2e-8 from the NumPy oracle |
+| C++ tests | ✅ 112,293 of 112,293 assertions under ASan and UBSan (7,092 in Sprint 8): every permutation and controlled kernel, and `inner_re` on 1 and 4 threads |
+| **Wheels** | ✅ All five built and passed `check_wheel.py` in clean environments, on the PR (#187, #189) and in the release. A clean install of 0.3.0 from PyPI passed too |
+| **Integration** | ✅ The full CPU suite runs on `native` through the `backend` fixture, now including the adjoint gradient tests |
+| Benchmarks | ✅ `benchmarks/results/2026-12-15-cpu-complex128.json`: 272 cases, 0 failed, with readings before and after both sessions |
+| Conformance, compatibility, security | ✅ CI on `main` at `cbcf3a0`: the test matrix, minimum versions, conformance, latest releases, docs and security |
+| Docs | ✅ `mkdocs build --strict` |
+
+**Where the sprint fell short of its plan:**
+
+- **`qml-batch` misses G3**, as the plan's risk table expected, and it's published.
+- **SIMD wasn't started.** The committed stories and the release filled the sprint.
+- **The macOS wheels first needed the build machine's own macOS version** (15 on Intel, 26 on Apple chips), so most
+  Macs couldn't use them. #189 fixed this, and the next release's wheels need macOS 11. v0.3.0's Mac wheels, already
+  on PyPI, can't be changed.
+
+**Bugs found:** none reached `main`. One reached the release pipeline:
+
+- **The v0.3.0 release's Intel Mac wheel ran past its 45-minute limit.** Homebrew stopped shipping Intel packages in
+  September, so `brew install libomp` compiled LLVM. A rerun passed in time, and #189 builds only libomp from a
+  pinned LLVM release, in under two minutes.
+- **CI caught one problem in a PR.** cibuildwheel's `environment` option can't run a shell command, so both macOS
+  wheels failed before building (#187).
+- **Measuring caught two before they were committed.** A generic permutation loop made `RZ` twice as slow on one
+  thread, which led to the specialized 1-qubit loops. And a C++ test passed an invalid permutation, which the
+  argument check rejected.
+- **Background load on the host disturbed the demo run.** The 6-thread native `random` cases came out 2.6 times
+  slow. `gate-h` and `random` were rerun for every runner and the swap is recorded in the result file. The native
+  backend waits for its slowest thread, so any background task that takes a core slows the whole gate.
+
+### Flow metrics (plan.md §4.2)
+
+| Metric | Value |
+|---|---|
+| Throughput | 15 of 15 committed points, 3 of 3 stories, plus the release. The 8-point stretch wasn't started (Sprint 0: 16, Sprint 1: 18, Sprint 2: 21, Sprint 3: 23, Sprint 4: 28, Sprint 5: 23, Sprint 6: 17, Sprint 7: 18, Sprint 8: 21) |
+| Cycle time | Median 40 minutes from opening a story's PR to merging it (11 to 48 minutes), against 1 h 15 min in Sprint 8 |
+| Sprint duration | 2026-12-13 to 2026-12-15. The plan was opened with Sprint 8's review this time, as Sprint 8's retro asked, so QS-706 started the evening the plan merged, a day before the planned start |
+| WIP limits | ✅ Held, with the planned exception: QS-709 (#187), which touches no kernels, ran beside QS-707 (#186) |
+| Escaped defects | 0 to `main`. 1 to the release pipeline: the Intel Mac wheel's timeout, which held the release up but didn't change what was published |
+| CI failures before merge | 1, caused by code (#187, above) |
+| ADR amendments | ADR-0009 D5, twice: Windows uses MSVC's `vcomp140` OpenMP runtime so it can ship in a wheel (#187), and the macOS wheels build libomp from LLVM instead of using Homebrew's (#189) |
+
+### Demo
+
+```bash
+uv sync --group bench
+uv run python -m benchmarks.run --machine-state build/state-before.json
+```
+
+| Benchmark, 20 qubits | `lightning.qubit`, ms | Qiskit Aer, ms | native, ms | G3 (within 1.5x) |
+|---|---|---|---|---|
+| `qft` | 203 | 156 | **145** | ✅ |
+| `gate-cnot` | 104 | 80 | 134 | ✅ |
+| `random` | 253 | 118 | 308 | ✅ |
+| `vqe-grad` | 1,967 | n/a | 2,631 | ✅ |
+| `qml-batch` (16 qubits) | 384 | n/a | 902 | ❌ |
+
+## Retrospective
+
+| Keep | Change | Try |
+|---|---|---|
+| **Open the next plan with the review.** Sprint 8's retro asked for it, and Sprint 9's stories started the same evening, against 13 days of waiting last time | **"Passing" a goal was reported as if it were good.** G3's ticks hid that native is still slower, and the PO had to ask | Report a goal's result next to how far it is from winning, not only pass or fail |
+| **A watcher for every PR and run.** After the PO asked, every PR waiting on CI and every release run got a background watcher, so a green result is acted on at once | **A release was tagged with an untested time limit.** The Intel Mac wheel had passed its PR in 29 of its 45 minutes, a margin that wasn't questioned | Treat any job that uses more than half its time limit as a risk, and fix it before release |
+| **Check a surprising number before publishing it.** The disturbed `random` cases were found because one result went backwards while the rest improved | **The PO's PC wasn't fully idle during a published run** | Before a published run, check the load reading is under 5%, and rerun any case whose processes disagree by more than 25% |
+
+## Forecast update
+
+Throughput over ten sprints: 16, 18, 21, 23, 28, 23, 17, 18, 21 and 15 points (mean 20.0). This sprint's 15 is the
+lowest, because it also carried the release. 128 points remain across Sprints 10–16: 135 before this sprint, less
+the 15 done, plus the PO's new QS-710 (5) and QS-1110 (3). That's about 6.4 sprints at the current pace, against the
+7 planned. Next: Sprint 10, gate fusion (QS-801 to 805), which is aimed at Aer's lead on gate layers.
