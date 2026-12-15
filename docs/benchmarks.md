@@ -223,6 +223,78 @@ What they show:
 - **Noise:** the median spread between the three processes was 1.8% on the CPU and 1.4% on the GPU. Nine CPU
   cases spread by more than 5%, all of them JAX cases, with the largest 21% (`vqe-grad`, adjoint, 16 qubits).
 
+## The native backend against the other simulators (2026-12-15, CPU)
+
+Sprint 9's demo: ketjet 0.3.0, with QS-706's specialized kernels and QS-707's adjoint gradients in C++, against
+PennyLane's `default.qubit` and `lightning.qubit`, Qiskit Aer and Qulacs, in one session. The machine, image and
+library versions are as in the 2026-11-26 run below, at commit `e387013`, all in complex128. The machine followed
+the PO's steady setup: the "High performance" power plan, plugged in, nothing else running. The 138-minute run's
+readings agree, at 4,346 and 4,316 MHz with 8% and 4% load. The full numbers are in
+`benchmarks/results/2026-12-15-cpu-complex128.json`.
+
+**A rerun.** Something on the host slowed the 6-thread native runner's `random` cases during the run: 791 ms at
+20 qubits, against 267 to 271 ms in quick reruns, and a 2.0 spread between processes at 16 qubits. The
+native runner splits every gate evenly across all six cores and waits for the slowest, so a background task
+that takes one core slows the whole gate; single-threaded libraries barely notice. `gate-h` and `random` were
+rerun for every runner the same afternoon, in the same setup (4,453 and 4,411 MHz, 1% and 8% load), and the
+rerun's cases replace the first run's. The file's `reruns` entry records this. In the rerun, the other 78 cases
+agreed with the first run (median ratio 1.00, 68 of 80 within 5%), and `random` with 6 threads came out at
+308 ms.
+
+| Benchmark | Qubits | ketjet native, ms | `default.qubit` | `lightning.qubit` | Qiskit Aer | Qulacs |
+|---|---|---|---|---|---|---|
+| `gate-h` | 20 | 276 | 1,526: native **5.5x faster** | 273: no clear difference | 21: native 12.9x slower | 235: native 1.2x slower |
+| `gate-rz` | 20 | 263 (JAX: 170) | 1,532: native **5.8x faster** | 264: no clear difference | 102: native 2.6x slower | 222: native 1.2x slower |
+| `gate-cnot` | 20 | 134 | 577: native **4.3x faster** | 104: native 1.3x slower | 80: native 1.7x slower | 85: native 1.6x slower |
+| `qft` | 20 | 145 | 1,860: native **12.8x faster** | 203: native **1.4x faster** | 156: no clear difference | 192: native **1.3x faster** |
+| `random` | 20 | 308 | 1,821: native **5.9x faster** | 253: native 1.2x slower | 118: native 2.6x slower | 246: native 1.3x slower |
+| `vqe-grad` | 20 | 2,631 | 8,585: native **3.3x faster** | 1,967: native 1.3x slower | no gradients | 2,021: native 1.3x slower |
+| `qml-batch` | 16 | 902 | 5,296: native **5.9x faster** | 384: native 2.4x slower | no gradients | 470: native 1.9x slower |
+
+![Each library's time over ketjet's, 2026-12-15, CPU, complex128](assets/benchmarks/2026-12-15-cpu-complex128-speedup.svg)
+
+![Steady-state time against qubits, 2026-12-15, CPU, complex128](assets/benchmarks/2026-12-15-cpu-complex128-time.svg)
+
+![Gradient time by method, 2026-12-15, CPU, complex128](assets/benchmarks/2026-12-15-cpu-complex128-gradients.svg)
+
+![First call over steady state, 2026-12-15, CPU, complex128](assets/benchmarks/2026-12-15-cpu-complex128-first-call.svg)
+
+**Goal G3** asks for ketjet to be faster than `default.qubit` on every suite benchmark at 20 qubits or more,
+and within 1.5 times of `lightning.qubit`, published either way:
+
+| Benchmark | Native over `lightning.qubit` | G3 |
+|---|---|---|
+| `gate-h` | 1.01 | met |
+| `gate-rz` | 0.99 | met |
+| `gate-cnot` | 1.29 | met |
+| `qft` | 0.72 | met: native is faster |
+| `random` | 1.22 | met |
+| `vqe-grad` | 1.34 | met |
+| `qml-batch` (16 qubits) | 2.35 | **not met** |
+
+What it shows:
+
+- **G3 is met on six of seven benchmarks, and missed on `qml-batch`.** Native beats `default.qubit` on every
+  benchmark, by 3.3 to 12.8 times. The batched QML gradient is 2.4 times slower than `lightning.qubit`: native
+  runs a batch as one circuit after another, where `lightning.qubit` batches inside C++. Native batching is the
+  open PO decision from Sprint 9's planning (suggested for Sprint 11).
+- **The QFT is fastest on native,** 1.4 times faster than `lightning.qubit` and level with Aer. QS-706's
+  controlled and diagonal kernels make each controlled phase touch only a quarter of the state.
+- **Against Sprint 8's run (2026-12-13), with the same machine state,** native's QFT went from 404 to 145 ms,
+  CNOT layers from 206 to 134 ms, the VQE gradient from 6,999 to 2,631 ms and the batched QML gradient from
+  4,358 to 902 ms. `benchmarks.compare --baseline` finds the two runs' machine states match.
+- **Gradients now use the native kernels** (QS-707): `vqe-grad` is 2.7 times faster than NumPy and speeds up
+  1.9 times on 6 threads, where Sprint 8's didn't speed up at all.
+- **Aer's lead on gate layers is still gate fusion,** most of all on `gate-h`, where ten layers of Hadamards
+  cancel in pairs. Fusion is v0.4.0's work. Aer is also 2.6 times faster on `random` and `gate-rz`.
+- **JAX is still ketjet's fastest runner on `gate-rz`** (170 ms against native's 263), because it fuses the
+  phases into one pass.
+- **Threads:** 6 threads are 3.2 to 4.1 times faster than one on circuits, and 2.5 times on `gate-rz`, which
+  is limited by memory bandwidth.
+- **Noise:** for the 105 cases over 20 ms, the median spread between the three processes was 2.2%, and 23
+  spread by more than 5%. The largest was 33%, `default.qubit`'s QFT at 16 qubits. Below 20 ms the timer's
+  resolution and the OS matter more.
+
 ## The native backend (2026-12-13, CPU)
 
 Sprint 8's demo: the new C++ `native` backend (ADR-0009) against NumPy and JAX, on the same i5-9600K and image
