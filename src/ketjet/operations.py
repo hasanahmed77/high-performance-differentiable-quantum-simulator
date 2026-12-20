@@ -9,12 +9,14 @@ Operations validate themselves on construction (ADR-0002 D7), so invalid operati
 backend.
 """
 
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from numbers import Real
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ketjet.gates import GateSpec, Matrix, get_gate
 from ketjet.statevector import DTypeLike, as_complex_dtype
@@ -34,6 +36,7 @@ __all__ = [
     "SWAP",
     "SX",
     "U3",
+    "UNITARY",
     "H",
     "I",
     "MultiControlledX",
@@ -41,6 +44,7 @@ __all__ = [
     "ParamLike",
     "Parameter",
     "PhaseShift",
+    "QubitUnitary",
     "Rot",
     "S",
     "Sdg",
@@ -52,6 +56,8 @@ __all__ = [
     "Z",
     "ctrl",
     "display_name",
+    "gate_spec",
+    "unitary_spec",
 ]
 
 
@@ -97,6 +103,79 @@ def _check_param(p: Any, gate: str) -> ParamLike:
     return value
 
 
+UNITARY = "QubitUnitary"
+"""The gate name of a user-supplied matrix (QS-207): not in the registry, it carries its matrix."""
+
+UNITARITY_ATOL = 1e-6
+"""Largest entry of U U† - I that :func:`QubitUnitary` accepts as unitary."""
+
+UnitaryData = tuple[tuple[complex, ...], ...]
+"""A matrix as nested tuples, so an operation holding it stays hashable and comparable."""
+
+
+def _freeze(matrix: npt.NDArray[np.complex128]) -> UnitaryData:
+    return tuple(tuple(complex(x) for x in row) for row in matrix)
+
+
+def _matrix_of(data: Any, gate: str) -> npt.NDArray[np.complex128]:
+    """Check a user matrix is square, a power of two in size and finite, and return it."""
+    try:
+        m = np.asarray(data, dtype=np.complex128)
+    except (TypeError, ValueError):
+        raise TypeError(f"{gate} needs a numeric matrix.") from None
+    size = m.shape[0] if m.ndim == 2 else 0
+    if m.ndim != 2 or m.shape[1] != size or size < 2 or size & (size - 1):
+        raise ValueError(
+            f"{gate} needs a square 2**k by 2**k matrix with k >= 1, got shape {m.shape}."
+        )
+    if not np.all(np.isfinite(m)):
+        raise ValueError(f"{gate}'s matrix must be finite.")
+    return m
+
+
+@functools.lru_cache(maxsize=256)
+def unitary_spec(data: UnitaryData) -> GateSpec:
+    """A gate specification for one fixed matrix.
+
+    Its structure (diagonal, phased permutation) is read from the matrix's exact zeros: the matrix
+    is fixed, so this is as much a structural fact as a registry gate's flags.
+    """
+    m = np.array(data, dtype=np.complex128)
+    nonzero = m != 0
+    diagonal = not np.any(nonzero & ~np.eye(len(m), dtype=bool))
+    permutation = bool(np.all(nonzero.sum(axis=0) == 1) and np.all(nonzero.sum(axis=1) == 1))
+
+    def no_inverse(_: tuple[float, ...]) -> tuple[str, tuple[float, ...]]:
+        raise NotImplementedError("Invert a QubitUnitary with Operation.inverse().")
+
+    m.setflags(write=False)
+    return GateSpec(
+        name=UNITARY,
+        num_wires=len(m).bit_length() - 1,
+        num_params=0,
+        matrix_fn=lambda _: m,
+        inverse_fn=no_inverse,
+        is_diagonal=diagonal,
+        is_permutation=permutation,
+    )
+
+
+GateKey = str | tuple[str, UnitaryData]
+"""What identifies a base gate in a circuit's structure: its name, plus the matrix of a
+``QubitUnitary``, which has no registry entry."""
+
+
+def gate_spec(gate: GateKey) -> GateSpec:
+    """Look up the specification of a gate key (see :data:`GateKey`).
+
+    Raises
+    ------
+    KeyError
+        If no gate of that name exists.
+    """
+    return unitary_spec(gate[1]) if isinstance(gate, tuple) else get_gate(gate)
+
+
 @dataclass(frozen=True, slots=True)
 class Operation:
     """A base gate applied to target wires, optionally controlled (ADR-0002 D1, D2).
@@ -113,6 +192,9 @@ class Operation:
         Control wires, disjoint from ``wires``.
     control_values
         Per-control trigger values. Empty means "all controls must be 1".
+    unitary
+        The matrix of a ``"QubitUnitary"`` gate, and only of one. Build those with
+        :func:`QubitUnitary`, which also checks the matrix is unitary.
 
     Raises
     ------
@@ -127,10 +209,19 @@ class Operation:
     params: tuple[ParamLike, ...] = ()
     controls: tuple[int, ...] = ()
     control_values: tuple[bool, ...] = field(default=())
+    unitary: UnitaryData | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Validate and normalize every field (ADR-0002 D7)."""
-        spec = get_gate(self.gate)
+        if self.gate == UNITARY:
+            if self.unitary is None:
+                raise ValueError(
+                    "QubitUnitary needs a matrix: build it with QubitUnitary(matrix, wires)."
+                )
+            object.__setattr__(self, "unitary", _freeze(_matrix_of(self.unitary, self.gate)))
+        elif self.unitary is not None:
+            raise ValueError(f"Only QubitUnitary takes a matrix, not {self.gate}.")
+        spec = self.spec
         wires = tuple(_check_wire(w, "Target") for w in self.wires)
         controls = tuple(_check_wire(w, "Control") for w in self.controls)
         if len(wires) != spec.num_wires:
@@ -164,7 +255,14 @@ class Operation:
     @property
     def spec(self) -> GateSpec:
         """The base gate's specification."""
+        if self.unitary is not None:
+            return unitary_spec(self.unitary)
         return get_gate(self.gate)
+
+    @property
+    def gate_key(self) -> GateKey:
+        """The gate's name, with its matrix for a ``QubitUnitary`` (see :data:`GateKey`)."""
+        return self.gate if self.unitary is None else (self.gate, self.unitary)
 
     @property
     def all_wires(self) -> tuple[int, ...]:
@@ -265,6 +363,11 @@ class Operation:
 
     def inverse(self) -> "Operation":
         """The inverse operation (same wires and controls)."""
+        if self.unitary is not None:
+            inverse = np.array(self.unitary, dtype=np.complex128).conj().T
+            return Operation(
+                UNITARY, self.wires, (), self.controls, self.control_values, _freeze(inverse)
+            )
         name, params = self.spec.inverse(self._numeric_params())
         return Operation(name, self.wires, params, self.controls, self.control_values)
 
@@ -287,6 +390,7 @@ def ctrl(op: Operation, controls: Sequence[int], control_values: Sequence[bool] 
         op.params,
         tuple(controls) + op.controls,
         values + op.control_values,
+        op.unitary,
     )
 
 
@@ -425,6 +529,48 @@ def MultiControlledX(  # noqa: N802
 ) -> Operation:
     """X on ``target`` controlled by any number of wires, with optional trigger values."""
     return Operation("X", (target,), controls=tuple(controls), control_values=tuple(control_values))
+
+
+def QubitUnitary(  # noqa: N802
+    matrix: npt.ArrayLike, wires: int | Sequence[int], *, check: bool = True
+) -> Operation:
+    """An arbitrary gate given by its matrix (QS-207).
+
+    Parameters
+    ----------
+    matrix
+        A ``2**k`` by ``2**k`` unitary, most significant bit first: the first of ``wires`` is the
+        leftmost qubit, as for every other gate.
+    wires
+        The ``k`` target wires, or a single wire.
+    check
+        Check that ``matrix`` is unitary, to within :data:`UNITARITY_ATOL` per entry. Turn it off
+        only for a matrix you know is unitary, such as one built in floating point: a non-unitary
+        "gate" silently gives unnormalized states.
+
+    Raises
+    ------
+    ValueError
+        If the matrix's size doesn't match the wires, it isn't finite, or ``check`` is on and it
+        isn't unitary.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> op = QubitUnitary(np.array([[0, 1], [1, 0]]), 0)
+    >>> op.is_permutation, op.inverse() == op
+    (True, True)
+    """
+    wire_tuple = (wires,) if isinstance(wires, int | np.integer) else tuple(wires)
+    m = _matrix_of(matrix, UNITARY)
+    if check:
+        deviation = float(np.max(np.abs(m @ m.conj().T - np.eye(len(m)))))
+        if deviation > UNITARITY_ATOL:
+            raise ValueError(
+                f"QubitUnitary's matrix isn't unitary: U U† differs from the identity by up to "
+                f"{deviation:.3g}. Pass check=False to skip this check."
+            )
+    return Operation(UNITARY, wire_tuple, unitary=_freeze(m))
 
 
 _DISPLAY = {

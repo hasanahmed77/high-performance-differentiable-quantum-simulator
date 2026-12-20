@@ -138,6 +138,11 @@ QS-207's arbitrary-unitary gate is added alongside, because a block of fixed gat
 same way. A `QubitUnitary` is dense unless the user says otherwise, and it can be part of a block. It has no
 parameters, so it has no derivative.
 
+> **Implementation note (QS-207):** rather than a user flag, a `QubitUnitary`'s structure is read from its matrix's
+> exact zeros: diagonal if every off-diagonal entry is 0, a phased permutation if each row and column has exactly one
+> non-zero entry. The matrix is fixed, so this is as much a fact of the structure as a registry gate's flags, and a
+> diagonal matrix keeps the fast kernels without the user asking.
+
 ## Consequences
 
 - **Positive:** fewer passes on every backend, with one pass and one set of tests. Trainable circuits fuse, which is
