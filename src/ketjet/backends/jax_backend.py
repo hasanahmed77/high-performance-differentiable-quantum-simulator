@@ -33,7 +33,6 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 
-from ketjet.gates import GATES, get_gate
 from ketjet.kernels import n_wires_of
 from ketjet.measurements import (
     Probabilities,
@@ -44,7 +43,7 @@ from ketjet.measurements import (
     sample_from_probs,
 )
 from ketjet.observables import Hermitian, Observable, Pauli, Prod, Sum, _check_in_state
-from ketjet.operations import Operation, Parameter
+from ketjet.operations import GateKey, Operation, Parameter, gate_spec
 from ketjet.statevector import (
     ComplexDType,
     DTypeLike,
@@ -165,7 +164,7 @@ MATRIX_BUILDERS: Final[dict[str, _MatrixBuilder]] = {
 """``jax.numpy`` matrix builders of the parametrized gates, keyed by gate name."""
 
 
-def gate_matrix(gate: str, params: Params = (), dtype: DTypeLike = np.complex128) -> jax.Array:
+def gate_matrix(gate: GateKey, params: Params = (), dtype: DTypeLike = np.complex128) -> jax.Array:
     """Return a base gate's matrix as a JAX array; ``params`` may be traced values.
 
     Fixed gates use the constant matrices of :data:`ketjet.gates.GATES`.
@@ -184,12 +183,12 @@ def gate_matrix(gate: str, params: Params = (), dtype: DTypeLike = np.complex128
     >>> round(float(gate_matrix("RX", (3.141592653589793,), "complex64")[0, 1].imag), 6)
     -1.0
     """
-    spec = get_gate(gate)
+    spec = gate_spec(gate)
     if len(params) != spec.num_params:
-        raise ValueError(f"{gate} takes {spec.num_params} parameter(s), got {len(params)}.")
+        raise ValueError(f"{spec.name} takes {spec.num_params} parameter(s), got {len(params)}.")
     complex_dtype = as_complex_dtype(dtype)
     if spec.num_params:
-        return MATRIX_BUILDERS[gate](params).astype(complex_dtype)
+        return MATRIX_BUILDERS[spec.name](params).astype(complex_dtype)
     return jnp.asarray(spec.matrix((), complex_dtype))
 
 
@@ -221,7 +220,7 @@ def _scale(psi: jax.Array, diagonal: jax.Array, axes: tuple[int, ...]) -> jax.Ar
 
 def apply_gate(  # noqa: PLR0913 - an operation's fields, unpacked so parameters can be traced
     state: jax.Array,
-    gate: str,
+    gate: GateKey,
     params: Params,
     wires: Sequence[int],
     *,
@@ -235,7 +234,8 @@ def apply_gate(  # noqa: PLR0913 - an operation's fields, unpacked so parameters
     state
         Flat statevector of ``2**n`` amplitudes. JAX arrays are immutable, so it isn't modified.
     gate
-        Name of a base gate in :data:`ketjet.gates.GATES`.
+        A base gate: its name in :data:`ketjet.gates.GATES`, or a
+        :data:`~ketjet.operations.GateKey`.
     params
         The gate's parameters: Python floats or JAX scalars, traced values included.
     wires
@@ -269,9 +269,10 @@ def apply_gate(  # noqa: PLR0913 - an operation's fields, unpacked so parameters
     targets, ctrl = tuple(wires), tuple(controls)
     out_of_range = [w for w in ctrl + targets if w >= n]
     if out_of_range:
-        raise ValueError(f"{gate} uses wire(s) {out_of_range}, but the state has {n} qubit(s).")
+        name = gate_spec(gate).name
+        raise ValueError(f"{name} uses wire(s) {out_of_range}, but the state has {n} qubit(s).")
     matrix = gate_matrix(gate, params, state.dtype)
-    return _apply_matrix(state, matrix, GATES[gate].is_diagonal, targets, ctrl, control_values)
+    return _apply_matrix(state, matrix, gate_spec(gate).is_diagonal, targets, ctrl, control_values)
 
 
 def _active(
@@ -423,7 +424,7 @@ def variance(state: jax.Array, observable: Observable) -> jax.Array:
 # One jax.jit program per circuit structure; the parameter values are its only argument
 # (ADR-0006 D2, D6).
 
-GateStructure = tuple[str, tuple[int, ...], tuple[int, ...], tuple[bool, ...]]
+GateStructure = tuple[GateKey, tuple[int, ...], tuple[int, ...], tuple[bool, ...]]
 """One operation without its parameter values: gate name, targets, controls, control values."""
 
 Structure = tuple[int, tuple[GateStructure, ...]]
@@ -457,7 +458,9 @@ def circuit_structure(circuit: "Circuit") -> Structure:
 
 
 def _structure(n_wires: int, operations: Iterable[Operation]) -> Structure:
-    return n_wires, tuple((op.gate, op.wires, op.controls, op.control_values) for op in operations)
+    return n_wires, tuple(
+        (op.gate_key, op.wires, op.controls, op.control_values) for op in operations
+    )
 
 
 def parameter_values(circuit: "Circuit") -> npt.NDArray[np.float64]:
@@ -485,7 +488,7 @@ def parameter_values(circuit: "Circuit") -> npt.NDArray[np.float64]:
 @functools.lru_cache(maxsize=COMPILE_CACHE_SIZE)
 def _program(structure: Structure, dtype: np.dtype[Any]) -> Callable[[jax.Array], jax.Array]:
     n_wires, gates = structure
-    sizes = [GATES[gate].num_params for gate, *_ in gates]
+    sizes = [gate_spec(gate).num_params for gate, *_ in gates]
 
     def run(params: jax.Array) -> jax.Array:
         # Python runs this only while JAX traces it. The loop is unrolled into one array program.
@@ -636,7 +639,7 @@ def compile_circuit(circuit: "Circuit", dtype: DTypeLike = np.complex128) -> Com
     """
     complex_dtype = _checked_dtype(dtype)
     structure = circuit_structure(circuit)
-    n_params = sum(GATES[gate].num_params for gate, *_ in structure[1])
+    n_params = sum(gate_spec(gate).num_params for gate, *_ in structure[1])
     return CompiledCircuit(
         circuit.n_wires, n_params, complex_dtype, _program(structure, complex_dtype)
     )
@@ -745,14 +748,14 @@ def _backward(
     three states at a time.
     """
     _, gates = structure
-    sizes = [GATES[gate].num_params for gate, *_ in gates]
+    sizes = [gate_spec(gate).num_params for gate, *_ in gates]
     offsets = np.cumsum([0, *sizes]).tolist()
 
     def run(params: jax.Array, psi: jax.Array, lam: jax.Array) -> jax.Array:
         grads = jnp.zeros_like(params)
         for k in range(len(gates) - 1, -1, -1):
             gate, wires, controls, values = gates[k]
-            diagonal = GATES[gate].is_diagonal
+            diagonal = gate_spec(gate).is_diagonal
             p = params[offsets[k] : offsets[k + 1]]
             dagger = gate_matrix(gate, list(p), dtype).conj().T
             _UNDONE[structure, dtype] += 1
@@ -933,7 +936,7 @@ class JaxBackend:
         """
         return apply_gate(
             state,
-            op.gate,
+            op.gate_key,
             op._numeric_params(),
             op.wires,
             controls=op.controls,

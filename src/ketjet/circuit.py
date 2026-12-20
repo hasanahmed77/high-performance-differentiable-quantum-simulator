@@ -43,7 +43,7 @@ def _format_param(p: ParamLike) -> str:
     return p.name if isinstance(p, Parameter) else f"{p:.6g}"
 
 
-def format_operation(op: Operation) -> str:
+def format_operation(op: Operation) -> str:  # noqa: PLR0911
     """Format an operation the way its constructor is called.
 
     Examples
@@ -51,6 +51,14 @@ def format_operation(op: Operation) -> str:
     >>> format_operation(ops.CRX(0.25, 0, 1)), format_operation(ops.ctrl(ops.H(2), [0]))
     ('CRX(0.25, 0, 1)', 'ctrl(H(2), [0])')
     """
+    if op.unitary is not None:
+        size = len(op.unitary)
+        base = f"QubitUnitary(<{size}x{size}>, {', '.join(str(w) for w in op.wires)})"
+        if not op.controls:
+            return base
+        if all(op.control_values):
+            return f"ctrl({base}, {list(op.controls)})"
+        return f"ctrl({base}, {list(op.controls)}, {list(op.control_values)})"
     name = display_name(op)
     params = [_format_param(p) for p in op.params]
     if not op.controls or ("-" not in name and name != "MultiControlledX"):
@@ -391,20 +399,23 @@ class Circuit:
         def param(p: ParamLike) -> Any:
             return {"parameter": p.name} if isinstance(p, Parameter) else p
 
+        def operation(op: Operation) -> dict[str, Any]:
+            out = {
+                "gate": op.gate,
+                "wires": list(op.wires),
+                "params": [param(p) for p in op.params],
+                "controls": list(op.controls),
+                "control_values": list(op.control_values),
+            }
+            if op.unitary is not None:  # QubitUnitary: [real, imaginary] per entry
+                out["matrix"] = [[[x.real, x.imag] for x in row] for row in op.unitary]
+            return out
+
         return {
             "format": _FORMAT,
             "version": _VERSION,
             "n_wires": self._n_wires,
-            "operations": [
-                {
-                    "gate": op.gate,
-                    "wires": list(op.wires),
-                    "params": [param(p) for p in op.params],
-                    "controls": list(op.controls),
-                    "control_values": list(op.control_values),
-                }
-                for op in self._ops
-            ],
+            "operations": [operation(op) for op in self._ops],
         }
 
     @classmethod
@@ -424,6 +435,11 @@ class Circuit:
         def param(p: Any) -> ParamLike:
             return Parameter(p["parameter"]) if isinstance(p, dict) else p
 
+        def matrix(m: Any) -> tuple[tuple[complex, ...], ...] | None:
+            if m is None:
+                return None
+            return tuple(tuple(complex(re, im) for re, im in row) for row in m)
+
         return cls(
             data["n_wires"],
             (
@@ -433,6 +449,7 @@ class Circuit:
                     tuple(param(p) for p in o["params"]),
                     tuple(o["controls"]),
                     tuple(o["control_values"]),
+                    matrix(o.get("matrix")),
                 )
                 for o in data["operations"]
             ),
@@ -544,6 +561,19 @@ class Circuit:
     def crz(self, theta: ParamLike, control: int, target: int) -> Self:
         """Append a controlled Z rotation."""
         return self.append(ops.CRZ(theta, control, target))
+
+    def qubit_unitary(
+        self, matrix: "npt.ArrayLike", wires: int | Sequence[int], *, check: bool = True
+    ) -> Self:
+        """Append an arbitrary gate given by its matrix (:func:`ketjet.operations.QubitUnitary`).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> Circuit(2).qubit_unitary(np.eye(4), [0, 1])
+        Circuit(2) [QubitUnitary(<4x4>, 0, 1)]
+        """
+        return self.append(ops.QubitUnitary(matrix, wires, check=check))
 
     def toffoli(self, control0: int, control1: int, target: int) -> Self:
         """Append a Toffoli (CCNOT)."""

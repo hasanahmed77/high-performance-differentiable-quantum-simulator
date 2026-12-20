@@ -268,11 +268,13 @@ CONSTRUCTED: dict[str, Operation] = {
     "CRX": ops.CRX(0.1, 0, 1), "CRY": ops.CRY(0.2, 0, 1), "CRZ": ops.CRZ(0.3, 0, 1),
     "Toffoli": ops.Toffoli(0, 1, 2), "CSWAP": ops.CSWAP(0, 1, 2),
     "MultiControlledX": ops.MultiControlledX([0, 1], 2),
+    "QubitUnitary": ops.QubitUnitary(ops.H(0).matrix(), 0),
 }  # fmt: skip
 
 
 def test_every_public_constructor_is_exercised() -> None:
-    public = {n for n in ops.__all__ if n[0].isupper()} - {"Operation", "ParamLike", "Parameter"}
+    not_gates = {"Operation", "ParamLike", "Parameter", "UNITARY"}
+    public = {n for n in ops.__all__ if n[0].isupper()} - not_gates
     assert public == set(CONSTRUCTED)
 
 
