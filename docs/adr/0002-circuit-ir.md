@@ -84,6 +84,9 @@ that validate each operation as it's added. `circuit.operations` returns a **tup
 immutable, snapshots are cheap and safe. **Compiler passes are pure functions**:
 `Sequence[Operation] -> tuple[Operation, ...]`.
 
+> **Refined by [ADR-0010](0010-gate-fusion.md) D1 (Sprint 10):** a pass maps a `Circuit` to a new `Circuit` on
+> the same wires, so it keeps the wire count alongside the operations. Purity is unchanged.
+
 | Option | Pros | Cons |
 |---|---|---|
 | **A. Mutable builder, immutable ops, pure passes** ✅ | Ergonomic API; passes can't corrupt the user's circuit; each pass is testable in isolation | Two concepts (builder vs op tuple) |

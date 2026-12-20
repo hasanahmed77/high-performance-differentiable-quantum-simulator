@@ -12,6 +12,10 @@ The reference is generated from the docstrings in the source code, so it always 
 
 ::: ketjet.circuit
 
+## Compiler passes
+
+::: ketjet.compiler
+
 ## Statevectors
 
 ::: ketjet.statevector
