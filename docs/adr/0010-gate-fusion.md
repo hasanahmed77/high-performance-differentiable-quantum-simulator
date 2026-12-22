@@ -84,6 +84,11 @@ A new IR node, `Block(operations, wires, kind)`:
 A block is an operation like any other to the rest of ketjet: it has wires, it can be applied, inverted, serialized
 and printed. Its parameters are its gates' parameters, in order, so `Circuit.parameters` and binding are unchanged.
 
+> **Implementation note (QS-803):** binding is unchanged, but a circuit fused with the `fuse(k)` pass may list its
+> parameters in another order: two blocks on different wires can each hold gates that were interleaved. With
+> `fusion=k` on a backend, results and gradients stay in the original circuit's order, because ketjet maps the slots
+> back.
+
 ### D3. Greedy grouping (QS-803)
 
 The pass scans the circuit in order and keeps one open block per wire. A gate joins the open blocks on its wires if
@@ -97,6 +102,11 @@ commutation rules.
 - **A one-gate block is not a block.** The pass leaves it as the original gate.
 - **Gates wider than `k`** (a Toffoli at `k = 2`) are barriers: they close the blocks on their wires and stay as they
   are.
+
+> **Implementation note (QS-803):** when a gate can't join every open block on its wires, only the blocks that don't
+> fit close; the gate still takes the others along, those adding the fewest wires first. In `H(2)`, `CNOT(0, 1)`,
+> `CNOT(1, 2)` at `k = 2`, the `H` joins the second `CNOT` rather than costing a pass of its own. No gate changes
+> place on its wires, so the result is the same circuit. `k` is at most 8, since a block's matrix has `4**k` entries.
 
 ### D4. Keeping the fast paths (QS-804)
 

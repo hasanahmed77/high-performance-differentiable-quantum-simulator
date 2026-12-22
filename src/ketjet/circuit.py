@@ -22,6 +22,7 @@ from ketjet import measurements
 from ketjet import operations as ops
 from ketjet.backends.base import Backend
 from ketjet.backends.numpy_backend import NumPyBackend
+from ketjet.fusion import Block
 from ketjet.measurements import Probabilities, Samples, Seed
 from ketjet.observables import Observable
 from ketjet.operations import Operation, Parameter, ParamLike, display_name
@@ -51,6 +52,8 @@ def format_operation(op: Operation) -> str:  # noqa: PLR0911
     >>> format_operation(ops.CRX(0.25, 0, 1)), format_operation(ops.ctrl(ops.H(2), [0]))
     ('CRX(0.25, 0, 1)', 'ctrl(H(2), [0])')
     """
+    if isinstance(op, Block):
+        return f"Block([{', '.join(format_operation(gate) for gate in op.operations)}])"
     if op.unitary is not None:
         size = len(op.unitary)
         base = f"QubitUnitary(<{size}x{size}>, {', '.join(str(w) for w in op.wires)})"
@@ -407,6 +410,8 @@ class Circuit:
                 "controls": list(op.controls),
                 "control_values": list(op.control_values),
             }
+            if isinstance(op, Block):  # its gates say everything else
+                return {"gate": op.gate, "operations": [operation(g) for g in op.operations]}
             if op.unitary is not None:  # QubitUnitary: [real, imaginary] per entry
                 out["matrix"] = [[[x.real, x.imag] for x in row] for row in op.unitary]
             return out
@@ -440,20 +445,19 @@ class Circuit:
                 return None
             return tuple(tuple(complex(re, im) for re, im in row) for row in m)
 
-        return cls(
-            data["n_wires"],
-            (
-                Operation(
-                    o["gate"],
-                    tuple(o["wires"]),
-                    tuple(param(p) for p in o["params"]),
-                    tuple(o["controls"]),
-                    tuple(o["control_values"]),
-                    matrix(o.get("matrix")),
-                )
-                for o in data["operations"]
-            ),
-        )
+        def operation(o: dict[str, Any]) -> Operation:
+            if o["gate"] == "Block":
+                return Block(operation(g) for g in o["operations"])
+            return Operation(
+                o["gate"],
+                tuple(o["wires"]),
+                tuple(param(p) for p in o["params"]),
+                tuple(o["controls"]),
+                tuple(o["control_values"]),
+                matrix(o.get("matrix")),
+            )
+
+        return cls(data["n_wires"], (operation(o) for o in data["operations"]))
 
     def to_json(self) -> str:
         """Serialize to a JSON string."""

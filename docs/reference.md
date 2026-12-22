@@ -16,6 +16,10 @@ The reference is generated from the docstrings in the source code, so it always 
 
 ::: ketjet.compiler
 
+## Gate fusion
+
+::: ketjet.fusion
+
 ## Statevectors
 
 ::: ketjet.statevector

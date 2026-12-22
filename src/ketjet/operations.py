@@ -357,9 +357,43 @@ class Operation:
         params = tuple(
             values.get(p.name, p) if isinstance(p, Parameter) else p for p in self.params
         )
-        if params == self.params:
-            return self
-        return Operation(self.gate, self.wires, params, self.controls, self.control_values)
+        return self if params == self.params else self.with_params(params)
+
+    def with_params(self, params: Sequence[ParamLike]) -> "Operation":
+        """Return the same operation with other parameters.
+
+        Examples
+        --------
+        >>> RX(0.1, 0).with_params([0.2]) == RX(0.2, 0)
+        True
+        """
+        return Operation(
+            self.gate, self.wires, tuple(params), self.controls, self.control_values, self.unitary
+        )
+
+    def controlled(
+        self, controls: Sequence[int], control_values: Sequence[bool] = ()
+    ) -> "Operation":
+        """Return the operation with control wires added (see :func:`ctrl`)."""
+        values = tuple(control_values) or (True,) * len(controls)
+        return Operation(
+            self.gate,
+            self.wires,
+            self.params,
+            tuple(controls) + self.controls,
+            values + self.control_values,
+            self.unitary,
+        )
+
+    def frequencies(self, param_index: int) -> tuple[float, ...]:
+        """Frequencies of parameter ``param_index``, controls included (ADR-0004 D5).
+
+        Examples
+        --------
+        >>> RX(0.1, 0).frequencies(0), CRX(0.1, 0, 1).frequencies(0)
+        ((1.0,), (0.5, 1.0))
+        """
+        return self.spec.frequencies(param_index, controlled=bool(self.controls))
 
     def inverse(self) -> "Operation":
         """The inverse operation (same wires and controls)."""
@@ -383,15 +417,7 @@ def ctrl(op: Operation, controls: Sequence[int], control_values: Sequence[bool] 
     >>> ctrl(X(2), [0, 1]) == Toffoli(0, 1, 2)
     True
     """
-    values = tuple(control_values) or (True,) * len(controls)
-    return Operation(
-        op.gate,
-        op.wires,
-        op.params,
-        tuple(controls) + op.controls,
-        values + op.control_values,
-        op.unitary,
-    )
+    return op.controlled(controls, control_values)
 
 
 def I(wire: int) -> Operation:  # noqa: E743, N802
