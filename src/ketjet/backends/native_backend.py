@@ -9,7 +9,7 @@ bit-for-bit the same on any number of threads (QS-707). Everything else (gates o
 wires, measurements and sampling) uses the NumPy backend's code on the same array (ADR-0009 D4).
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
 import numpy as np
@@ -18,6 +18,7 @@ import numpy.typing as npt
 from ketjet import _native
 from ketjet.adjoint import trainable_by_operation
 from ketjet.backends.numpy_backend import NumPyBackend
+from ketjet.fusion import check_fusion, fuse_operations
 from ketjet.kernels import apply_structured, n_wires_of
 from ketjet.observables import Observable
 from ketjet.operations import Operation
@@ -71,6 +72,13 @@ class NativeBackend(NumPyBackend):
     that same array: callers must use the returned state and never read the one they passed in
     (ADR-0001 D4).
 
+    Parameters
+    ----------
+    fusion
+        Group neighbouring gates into blocks of at most this many wires and apply each in one
+        pass (ADR-0010). ``None`` (default) applies every gate on its own. Use 1 or 2: wider
+        blocks run on the NumPy fallback. The adjoint gradient doesn't fuse yet.
+
     Examples
     --------
     >>> from ketjet.operations import CNOT, H
@@ -81,6 +89,15 @@ class NativeBackend(NumPyBackend):
     """
 
     name = "native"
+
+    def __init__(self, *, fusion: int | None = None) -> None:
+        self.fusion = None if fusion is None else check_fusion(fusion)
+
+    def apply_operations(self, state: StateVector, ops: Iterable[Operation]) -> StateVector:
+        """Apply operations in order, fused if :attr:`fusion` is set, and return the state."""
+        if self.fusion is not None:
+            ops = fuse_operations(ops, self.fusion)
+        return super().apply_operations(state, ops)
 
     @staticmethod
     def native_ops() -> tuple[str, ...]:
@@ -226,7 +243,7 @@ class NativeBackend(NumPyBackend):
         if not by_op:
             return jac
 
-        psi = self.apply_operations(self.zero_state(n_wires, dtype), ops)
+        psi = super().apply_operations(self.zero_state(n_wires, dtype), ops)
         lambdas = [_own(obs.apply(psi), psi) for obs in observables]
 
         first = min(by_op)  # gates before the first trainable one don't affect any gradient

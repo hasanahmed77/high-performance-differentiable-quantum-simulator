@@ -49,7 +49,7 @@ def trainable_by_operation(
     """
     by_op: dict[int, list[tuple[int, int]]] = {}
     for column, (i, j) in enumerate(trainable):
-        if not 0 <= i < len(operations) or not 0 <= j < operations[i].spec.num_params:
+        if not 0 <= i < len(operations) or not 0 <= j < len(operations[i].params):
             raise ValueError(f"Trainable slot {(i, j)} doesn't exist in the circuit.")
         by_op.setdefault(i, []).append((column, j))
     return by_op

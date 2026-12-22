@@ -122,7 +122,7 @@ def _shifted(ops: tuple[Operation, ...], slot: tuple[int, int], delta: float) ->
     params = list(ops[i].params)
     params[j] = cast(float, params[j]) + delta  # bound circuit: every parameter is a float
     shifted = list(ops)
-    shifted[i] = dataclasses.replace(ops[i], params=tuple(params))
+    shifted[i] = ops[i].with_params(params)
     return shifted
 
 
@@ -216,7 +216,7 @@ def shift_rule(freqs: tuple[float, ...]) -> tuple[tuple[float, float], ...]:
 
 
 def _slot_rule(op: Operation, param_index: int) -> tuple[tuple[float, float], ...]:
-    return shift_rule(op.spec.frequencies(param_index, controlled=bool(op.controls)))
+    return shift_rule(op.frequencies(param_index))
 
 
 def _parameter_shift(problem: _Problem, evaluate: _Evaluate, n_outputs: int) -> Jacobian:

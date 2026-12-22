@@ -33,6 +33,7 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 
+from ketjet.fusion import Block, BlockKey, check_fusion, fuse_operations, group, kind_of
 from ketjet.kernels import n_wires_of
 from ketjet.measurements import (
     Probabilities,
@@ -164,7 +165,35 @@ MATRIX_BUILDERS: Final[dict[str, _MatrixBuilder]] = {
 """``jax.numpy`` matrix builders of the parametrized gates, keyed by gate name."""
 
 
-def gate_matrix(gate: GateKey, params: Params = (), dtype: DTypeLike = np.complex128) -> jax.Array:
+def _is_diagonal(gate: GateKey | BlockKey) -> bool:
+    if isinstance(gate, BlockKey):
+        return gate.kind == "diagonal"
+    return gate_spec(gate).is_diagonal
+
+
+@functools.lru_cache(maxsize=1024)
+def _num_params(gate: GateKey | BlockKey) -> int:
+    if isinstance(gate, BlockKey):
+        return sum(gate_spec(g).num_params for g, *_ in gate.gates)
+    return gate_spec(gate).num_params
+
+
+def _block_matrix(block: BlockKey, params: Params, dtype: DTypeLike) -> jax.Array:
+    """Multiply out a block's gates; differentiable in ``params``, like any other matrix."""
+    n, size = block.n_wires, 1 << block.n_wires
+    acc = jnp.eye(size, dtype=as_complex_dtype(dtype)).reshape((2,) * n + (size,))
+    k = 0
+    for gate, targets, controls, values in block.gates:
+        spec = gate_spec(gate)
+        matrix = gate_matrix(gate, params[k : k + spec.num_params], dtype)
+        acc = _apply_tensor(acc, n, matrix, spec.is_diagonal, targets, controls, values)
+        k += spec.num_params
+    return acc.reshape(size, size)
+
+
+def gate_matrix(
+    gate: GateKey | BlockKey, params: Params = (), dtype: DTypeLike = np.complex128
+) -> jax.Array:
     """Return a base gate's matrix as a JAX array; ``params`` may be traced values.
 
     Fixed gates use the constant matrices of :data:`ketjet.gates.GATES`.
@@ -183,6 +212,8 @@ def gate_matrix(gate: GateKey, params: Params = (), dtype: DTypeLike = np.comple
     >>> round(float(gate_matrix("RX", (3.141592653589793,), "complex64")[0, 1].imag), 6)
     -1.0
     """
+    if isinstance(gate, BlockKey):
+        return _block_matrix(gate, params, dtype)
     spec = gate_spec(gate)
     if len(params) != spec.num_params:
         raise ValueError(f"{spec.name} takes {spec.num_params} parameter(s), got {len(params)}.")
@@ -220,7 +251,7 @@ def _scale(psi: jax.Array, diagonal: jax.Array, axes: tuple[int, ...]) -> jax.Ar
 
 def apply_gate(  # noqa: PLR0913 - an operation's fields, unpacked so parameters can be traced
     state: jax.Array,
-    gate: GateKey,
+    gate: GateKey | BlockKey,
     params: Params,
     wires: Sequence[int],
     *,
@@ -269,10 +300,10 @@ def apply_gate(  # noqa: PLR0913 - an operation's fields, unpacked so parameters
     targets, ctrl = tuple(wires), tuple(controls)
     out_of_range = [w for w in ctrl + targets if w >= n]
     if out_of_range:
-        name = gate_spec(gate).name
+        name = "Block" if isinstance(gate, BlockKey) else gate_spec(gate).name
         raise ValueError(f"{name} uses wire(s) {out_of_range}, but the state has {n} qubit(s).")
     matrix = gate_matrix(gate, params, state.dtype)
-    return _apply_matrix(state, matrix, gate_spec(gate).is_diagonal, targets, ctrl, control_values)
+    return _apply_matrix(state, matrix, _is_diagonal(gate), targets, ctrl, control_values)
 
 
 def _active(
@@ -287,6 +318,24 @@ def _active(
     return tuple(index), tuple(free.index(w) for w in targets)
 
 
+def _apply_tensor(  # noqa: PLR0913, PLR0917 - an operation's structure, unpacked
+    psi: jax.Array,
+    n: int,
+    matrix: jax.Array,
+    diagonal: bool,
+    targets: tuple[int, ...],
+    controls: tuple[int, ...],
+    control_values: Sequence[bool],
+) -> jax.Array:
+    """Apply a matrix to an array whose first ``n`` axes are qubits; later axes are a batch."""
+    kernel = _scale if diagonal else _contract
+    operand = jnp.diagonal(matrix) if diagonal else matrix
+    if not controls:
+        return kernel(psi, operand, targets)
+    active, axes = _active(n, targets, controls, control_values)
+    return psi.at[active].set(kernel(psi[active], operand, axes))
+
+
 def _apply_matrix(  # noqa: PLR0913, PLR0917 - an operation's structure, unpacked
     state: jax.Array,
     matrix: jax.Array,
@@ -297,13 +346,9 @@ def _apply_matrix(  # noqa: PLR0913, PLR0917 - an operation's structure, unpacke
 ) -> jax.Array:
     """Apply a ``2**k`` matrix to ``targets``, on the subspace where every control matches."""
     n = _n_wires(state)
-    kernel = _scale if diagonal else _contract
-    operand = jnp.diagonal(matrix) if diagonal else matrix
     psi = state.reshape((2,) * n)
-    if not controls:
-        return kernel(psi, operand, targets).reshape(-1)
-    active, axes = _active(n, targets, controls, control_values)
-    return psi.at[active].set(kernel(psi[active], operand, axes)).reshape(-1)
+    out = _apply_tensor(psi, n, matrix, diagonal, targets, controls, control_values)
+    return out.reshape(-1)
 
 
 # --------------------------------------------------------------------------- measurements
@@ -424,7 +469,7 @@ def variance(state: jax.Array, observable: Observable) -> jax.Array:
 # One jax.jit program per circuit structure; the parameter values are its only argument
 # (ADR-0006 D2, D6).
 
-GateStructure = tuple[GateKey, tuple[int, ...], tuple[int, ...], tuple[bool, ...]]
+GateStructure = tuple[GateKey | BlockKey, tuple[int, ...], tuple[int, ...], tuple[bool, ...]]
 """One operation without its parameter values: gate name, targets, controls, control values."""
 
 Structure = tuple[int, tuple[GateStructure, ...]]
@@ -463,6 +508,67 @@ def _structure(n_wires: int, operations: Iterable[Operation]) -> Structure:
     )
 
 
+@functools.lru_cache(maxsize=COMPILE_CACHE_SIZE)
+def _fuse_structure(structure: Structure, k: int) -> tuple[Structure, tuple[int, ...]]:
+    """Fuse a structure's gates into blocks of at most ``k`` wires (ADR-0010 D3).
+
+    Returns the fused structure, and for each of its parameter slots the slot in ``structure``
+    that fills it: fusing may regroup gates on different wires, and their parameters with them.
+    """
+    n_wires, entries = structure
+    gates: list[tuple[GateKey, tuple[int, ...], tuple[int, ...], tuple[bool, ...]]] = []
+    for key, wires, controls, values in entries:
+        if isinstance(key, BlockKey):  # already fused: open it up and group afresh
+            gates.extend(
+                (g, tuple(wires[t] for t in targets), tuple(wires[c] for c in ctrl), on)
+                for g, targets, ctrl, on in key.gates
+            )
+        else:
+            gates.append((key, wires, controls, values))
+    offsets = np.cumsum([0, *(_num_params(g) for g, *_ in gates)]).tolist()
+    fused: list[GateStructure] = []
+    order: list[int] = []
+    for members in group(tuple(controls + wires for _, wires, controls, _ in gates), k):
+        order.extend(s for i in members for s in range(offsets[i], offsets[i + 1]))
+        if len(members) == 1:
+            fused.append(gates[members[0]])
+            continue
+        inside = [gates[i] for i in members]
+        block_wires = tuple(sorted({w for _, wires, ctrl, _ in inside for w in wires + ctrl}))
+        at = {w: i for i, w in enumerate(block_wires)}
+        specs = [gate_spec(g) for g, *_ in inside]
+        key = BlockKey(
+            tuple(
+                (g, tuple(at[w] for w in wires), tuple(at[w] for w in ctrl), values)
+                for g, wires, ctrl, values in inside
+            ),
+            len(block_wires),
+            kind_of((s.is_diagonal, s.is_permutation) for s in specs),
+        )
+        fused.append((key, block_wires, (), ()))
+    return (n_wires, tuple(fused)), tuple(order)
+
+
+def _in_slot_order(
+    run: Callable[[jax.Array], jax.Array], order: tuple[int, ...]
+) -> Callable[[jax.Array], jax.Array]:
+    """Let ``run``, which takes a fused circuit's slots, take the original circuit's instead."""
+    if order == tuple(range(len(order))):
+        return run
+    gather = np.array(order, dtype=int)
+    return lambda params: run(params[gather])
+
+
+def _runner(
+    structure: Structure, dtype: np.dtype[Any], fusion: int | None
+) -> Callable[[jax.Array], jax.Array]:
+    """Return the compiled program of ``structure``, fused if asked, in its own slot order."""
+    if fusion is None:
+        return _program(structure, dtype)
+    fused, order = _fuse_structure(structure, check_fusion(fusion))
+    return _in_slot_order(_program(fused, dtype), order)
+
+
 def parameter_values(circuit: "Circuit") -> npt.NDArray[np.float64]:
     """Return a bound circuit's parameter values, in the slot order a compiled program takes.
 
@@ -488,7 +594,7 @@ def parameter_values(circuit: "Circuit") -> npt.NDArray[np.float64]:
 @functools.lru_cache(maxsize=COMPILE_CACHE_SIZE)
 def _program(structure: Structure, dtype: np.dtype[Any]) -> Callable[[jax.Array], jax.Array]:
     n_wires, gates = structure
-    sizes = [gate_spec(gate).num_params for gate, *_ in gates]
+    sizes = [_num_params(gate) for gate, *_ in gates]
 
     def run(params: jax.Array) -> jax.Array:
         # Python runs this only while JAX traces it. The loop is unrolled into one array program.
@@ -606,7 +712,9 @@ class CompiledCircuit:
         return self._run(values)
 
 
-def compile_circuit(circuit: "Circuit", dtype: DTypeLike = np.complex128) -> CompiledCircuit:
+def compile_circuit(
+    circuit: "Circuit", dtype: DTypeLike = np.complex128, *, fusion: int | None = None
+) -> CompiledCircuit:
     """Return ``circuit`` as a ``jax.jit``-compiled function of its parameter values.
 
     The program is specialized on the circuit's structure (:func:`circuit_structure`) and
@@ -621,6 +729,9 @@ def compile_circuit(circuit: "Circuit", dtype: DTypeLike = np.complex128) -> Com
         The circuit; its parameter values, if any, are ignored.
     dtype
         Precision of the state: complex128 (default, needs JAX's 64-bit mode) or complex64.
+    fusion
+        Group neighbouring gates into blocks of at most this many wires (ADR-0010), or ``None``
+        (default) to apply every gate on its own. The parameter array is the same either way.
 
     Raises
     ------
@@ -639,9 +750,9 @@ def compile_circuit(circuit: "Circuit", dtype: DTypeLike = np.complex128) -> Com
     """
     complex_dtype = _checked_dtype(dtype)
     structure = circuit_structure(circuit)
-    n_params = sum(gate_spec(gate).num_params for gate, *_ in structure[1])
+    n_params = sum(_num_params(gate) for gate, *_ in structure[1])
     return CompiledCircuit(
-        circuit.n_wires, n_params, complex_dtype, _program(structure, complex_dtype)
+        circuit.n_wires, n_params, complex_dtype, _runner(structure, complex_dtype, fusion)
     )
 
 
@@ -748,14 +859,14 @@ def _backward(
     three states at a time.
     """
     _, gates = structure
-    sizes = [gate_spec(gate).num_params for gate, *_ in gates]
+    sizes = [_num_params(gate) for gate, *_ in gates]
     offsets = np.cumsum([0, *sizes]).tolist()
 
     def run(params: jax.Array, psi: jax.Array, lam: jax.Array) -> jax.Array:
         grads = jnp.zeros_like(params)
         for k in range(len(gates) - 1, -1, -1):
             gate, wires, controls, values = gates[k]
-            diagonal = gate_spec(gate).is_diagonal
+            diagonal = _is_diagonal(gate)
             p = params[offsets[k] : offsets[k + 1]]
             dagger = gate_matrix(gate, list(p), dtype).conj().T
             _UNDONE[structure, dtype] += 1
@@ -785,9 +896,15 @@ def _measure(
 
 
 def _adjoint_expvals(
-    structure: Structure, dtype: ComplexDType, observables: tuple[Observable, ...]
+    structure: Structure,
+    dtype: ComplexDType,
+    observables: tuple[Observable, ...],
+    fusion: int | None = None,
 ) -> Callable[[jax.Array], jax.Array]:
     """Return slot array -> expectation values, differentiated by the adjoint method."""
+    if fusion is not None:
+        fused, order = _fuse_structure(structure, check_fusion(fusion))
+        return _in_slot_order(_adjoint_expvals(fused, dtype, observables), order)
     forward, backward = _program(structure, dtype), _backward(structure, dtype)
     real = _real_dtype(dtype)
 
@@ -818,6 +935,7 @@ def expval_fn(
     *,
     dtype: DTypeLike = np.complex128,
     diff_method: DiffMethod = "backprop",
+    fusion: int | None = None,
 ) -> Callable[[npt.ArrayLike | jax.Array], jax.Array]:
     r"""Return ``f(values)``: the expectation values of ``observables``, differentiable by JAX.
 
@@ -846,6 +964,9 @@ def expval_fn(
             ``jax.custom_vjp``, so ``f`` itself has no forward mode: ``jax.jvp`` and
             ``jax.jacfwd`` raise ``TypeError``. ``jax.hessian`` works, as forward mode over the
             backward pass.
+    fusion
+        Group neighbouring gates into blocks of at most this many wires (ADR-0010), or ``None``
+        (default) to apply every gate on its own.
 
     Raises
     ------
@@ -875,9 +996,9 @@ def expval_fn(
     structure = circuit_structure(circuit)
     to_slots = parameter_map(circuit)
     if diff_method == "adjoint":
-        expvals = _adjoint_expvals(structure, complex_dtype, obs)
+        expvals = _adjoint_expvals(structure, complex_dtype, obs, fusion)
     else:
-        run = _program(structure, complex_dtype)
+        run = _runner(structure, complex_dtype, fusion)
 
         def expvals(params: jax.Array) -> jax.Array:
             return _measure(run(params), obs, real)
@@ -900,6 +1021,12 @@ class JaxBackend:
     :class:`~ketjet.backends.Backend` protocol says; the module-level functions return JAX
     arrays and can be differentiated.
 
+    Parameters
+    ----------
+    fusion
+        Group neighbouring gates into blocks of at most this many wires and apply each in one
+        pass (ADR-0010). ``None`` (default) applies every gate on its own.
+
     Examples
     --------
     >>> from ketjet.operations import CNOT, H
@@ -910,6 +1037,9 @@ class JaxBackend:
     """
 
     name = "jax"
+
+    def __init__(self, *, fusion: int | None = None) -> None:
+        self.fusion = None if fusion is None else check_fusion(fusion)
 
     def zero_state(self, n_wires: int, dtype: DTypeLike = np.complex128) -> jax.Array:
         """Allocate the ``|0…0⟩`` state of ``n_wires`` qubits.
@@ -934,6 +1064,14 @@ class JaxBackend:
         ValueError
             If the operation uses a wire outside the state, or has unbound symbolic parameters.
         """
+        if isinstance(op, Block):
+            # The values are known here, so NumPy multiplies the block out once, not JAX op by op.
+            if op.wires[-1] >= _n_wires(state):
+                raise ValueError(
+                    f"Block uses wire {op.wires[-1]}, but the state has {_n_wires(state)} qubit(s)."
+                )
+            matrix = jnp.asarray(op.matrix(state.dtype))
+            return _apply_matrix(state, matrix, op.is_diagonal, op.wires, (), ())
         return apply_gate(
             state,
             op.gate_key,
@@ -944,7 +1082,9 @@ class JaxBackend:
         )
 
     def apply_operations(self, state: jax.Array, ops: Iterable[Operation]) -> jax.Array:
-        """Apply operations in order and return the final state."""
+        """Apply operations in order, fused if :attr:`fusion` is set, and return the state."""
+        if self.fusion is not None:
+            ops = fuse_operations(ops, self.fusion)
         for op in ops:
             state = self.apply_operation(state, op)
         return state
@@ -1004,7 +1144,7 @@ class JaxBackend:
         complex_dtype = _checked_dtype(dtype)
         ops = list(operations)
         for i, j in trainable:
-            if not 0 <= i < len(ops) or not 0 <= j < ops[i].spec.num_params:
+            if not 0 <= i < len(ops) or not 0 <= j < len(ops[i].params):
                 raise ValueError(f"Trainable slot {(i, j)} doesn't exist in the circuit.")
         jac = np.zeros((len(observables), len(trainable)))
         if not trainable or not observables:
@@ -1016,8 +1156,8 @@ class JaxBackend:
         x = jnp.asarray(
             [v for op in ops for v in op._numeric_params()], dtype=_real_dtype(complex_dtype)
         )
-        offsets = np.cumsum([0] + [op.spec.num_params for op in ops])
-        expvals = _adjoint_expvals(structure, complex_dtype, tuple(observables))
+        offsets = np.cumsum([0] + [len(op.params) for op in ops])
+        expvals = _adjoint_expvals(structure, complex_dtype, tuple(observables), self.fusion)
         full = np.asarray(jax.jacrev(expvals)(x), dtype=np.float64)
         jac[:] = full[:, [offsets[i] + j for i, j in trainable]]
         return jac

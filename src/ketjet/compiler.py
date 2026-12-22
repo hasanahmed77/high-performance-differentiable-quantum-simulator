@@ -18,8 +18,9 @@ Circuit(2) [H(0), I(1), CNOT(0, 1)]
 from collections.abc import Callable
 
 from ketjet.circuit import Circuit
+from ketjet.fusion import check_fusion, fuse_operations
 
-__all__ = ["Pass", "drop_identities", "pipeline"]
+__all__ = ["Pass", "drop_identities", "fuse", "pipeline"]
 
 type Pass = Callable[[Circuit], Circuit]
 """A compiler pass: a pure function from a circuit to a new circuit on the same wires."""
@@ -94,3 +95,31 @@ def drop_identities(circuit: Circuit) -> Circuit:
     Circuit(2) [X(1)]
     """
     return Circuit(circuit.n_wires, (op for op in circuit.operations if op.gate != "I"))
+
+
+def fuse(k: int = 2) -> Pass:
+    """Return the pass that groups neighbouring gates into blocks of at most ``k`` wires.
+
+    A block is applied in one pass over the state instead of one per gate (see
+    :mod:`ketjet.fusion`). The state is the same up to rounding. The fused circuit has the same
+    parameters, but :attr:`Circuit.parameters <ketjet.circuit.Circuit.parameters>` may list them
+    in another order. To fuse without changing the circuit, set ``fusion=k`` on a backend instead.
+
+    Raises
+    ------
+    TypeError, ValueError
+        If ``k`` isn't an int between 1 and :data:`ketjet.fusion.MAX_FUSION`.
+
+    Examples
+    --------
+    >>> from ketjet import Circuit
+    >>> fuse(2)(Circuit(3).h(0).cnot(0, 1).x(2))
+    Circuit(3) [Block([H(0), CNOT(0, 1)]), X(2)]
+    """
+    size = check_fusion(k)
+
+    def fuse_pass(circuit: Circuit) -> Circuit:
+        return Circuit(circuit.n_wires, fuse_operations(circuit.operations, size))
+
+    fuse_pass.__name__ = f"fuse({size})"
+    return fuse_pass

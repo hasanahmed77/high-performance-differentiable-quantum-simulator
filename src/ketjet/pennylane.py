@@ -360,6 +360,9 @@ class KetjetQubit(Device):  # type: ignore[misc]  # PennyLane ships no type hint
         The ketjet backend: ``"numpy"`` (default), ``"jax"``, or a
         :class:`~ketjet.backends.Backend` instance. The JAX backend needs ``ketjet[jax]``, and
         JAX's 64-bit mode for complex128 (:mod:`ketjet.backends.jax_backend`).
+    fusion
+        Group neighbouring gates into blocks of at most this many wires (ADR-0010). Needs
+        ``backend="native"`` or ``"jax"``; set it on a backend instance yourself.
 
     Examples
     --------
@@ -376,19 +379,25 @@ class KetjetQubit(Device):  # type: ignore[misc]  # PennyLane ships no type hint
 
     name = "ketjet.qubit"
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - PennyLane's device options, plus ketjet's
         self,
         wires: Any = None,
         shots: Any = None,
         seed: int | np.random.Generator | None = None,
         c_dtype: DTypeLike = "complex128",
         backend: Backend[Any] | str | None = None,
+        *,
+        fusion: int | None = None,
     ) -> None:
         super().__init__(wires=wires, shots=shots)
         self._dtype = as_complex_dtype(c_dtype)
         self._rng = np.random.default_rng(seed)
+        if backend is None and fusion is not None:
+            backend = "numpy"  # which explains that it doesn't fuse
         if isinstance(backend, str):
-            backend = get_backend(backend)
+            backend = get_backend(backend, fusion=fusion)
+        elif fusion is not None:
+            raise ValueError("Set fusion on the backend instance, or pass the backend's name.")
         self._backend: Backend[Any] = backend if backend is not None else NumPyBackend()
 
     @property
@@ -644,7 +653,8 @@ class KetjetQubit(Device):  # type: ignore[misc]  # PennyLane ships no type hint
             gates.append((gate, wires, controls, values))
             params.extend(op_params)
         n_wires = max(len(wire_order), 1)
-        run = jax_backend._program((n_wires, tuple(gates)), self._dtype)
+        fusion = getattr(self._backend, "fusion", None)
+        run = jax_backend._runner((n_wires, tuple(gates)), self._dtype, fusion)
 
         def results(slots: Any, phis: Sequence[Any]) -> tuple[Any, ...]:
             state = run(slots)
@@ -691,13 +701,15 @@ class KetjetQubit(Device):  # type: ignore[misc]  # PennyLane ships no type hint
         """Run the tape's operations and return the final state, on the backend."""
         index = {w: i for i, w in enumerate(wire_order)}
         backend = self._backend
-        state = backend.zero_state(max(len(wire_order), 1), self._dtype)
+        operations = []
         phase = 1.0 + 0.0j
         for op in tape.operations:
             if isinstance(op, qml.GlobalPhase):
                 phase *= np.exp(-1j * float(op.parameters[0]))
                 continue
-            state = backend.apply_operation(state, to_ketjet(op, index))
+            operations.append(to_ketjet(op, index))
+        state = backend.zero_state(max(len(wire_order), 1), self._dtype)
+        state = backend.apply_operations(state, operations)
         if phase != 1:
             state = state * np.asarray(phase, dtype=self._dtype)
         return state
