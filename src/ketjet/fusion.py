@@ -36,6 +36,7 @@ __all__ = [
     "check_fusion",
     "flatten",
     "fuse_operations",
+    "fuse_slots",
     "gate_shape",
     "group",
 ]
@@ -262,6 +263,29 @@ class Block(Operation):
             dtype,
         )
 
+    def derivative_matrices(self, param_indices: Sequence[int]) -> list[npt.NDArray[np.complex128]]:
+        """Return :meth:`derivative_matrix` for several parameters, in double precision.
+
+        The products of the gates before and after each one are shared, so the work grows with the
+        number of gates plus the number of parameters, not with their product.
+        """
+        slots = [self._slot(j) for j in param_indices]
+        at = {w: i for i, w in enumerate(self.wires)}
+        axes = [[at[w] for w in op.all_wires] for op in self.operations]
+        matrices = [op.matrix() for op in self.operations]
+        eye = np.eye(1 << len(self.wires), dtype=np.complex128)
+        before = [eye]
+        for matrix, on in zip(matrices, axes, strict=True):
+            before.append(_apply_to_rows(before[-1], matrix, on))
+        after = [eye]  # after[g] is the product of the last g gates
+        for matrix, on in zip(reversed(matrices), reversed(axes), strict=True):
+            after.append(after[-1] @ _apply_to_rows(eye, matrix, on))
+        return [
+            after[len(matrices) - 1 - i]
+            @ _apply_to_rows(before[i], self.operations[i].derivative_matrix(j), axes[i])
+            for i, j in slots
+        ]
+
     def frequencies(self, param_index: int) -> tuple[float, ...]:
         """Frequencies of one of the block's parameters: those of the gate it belongs to."""
         i, j = self._slot(param_index)
@@ -465,6 +489,49 @@ def fuse_operations(operations: Iterable[Operation], k: int) -> list[Operation]:
     [3, 1]
     """
     gates = flatten(operations)
+    return _build(gates, _groups(gates, k))
+
+
+def _groups(gates: Sequence[Operation], k: int) -> tuple[tuple[int, ...], ...]:
     shapes = tuple(gate_shape(op.spec, op.wires, op.controls) for op in gates)
-    groups = group(shapes, check_fusion(k))
+    return group(shapes, check_fusion(k))
+
+
+def _build(gates: Sequence[Operation], groups: Iterable[tuple[int, ...]]) -> list[Operation]:
     return [gates[g[0]] if len(g) == 1 else Block(gates[i] for i in g) for g in groups]
+
+
+def fuse_slots(
+    operations: Sequence[Operation], slots: Iterable[tuple[int, int]], k: int
+) -> tuple[list[Operation], list[tuple[int, int]]]:
+    """Fuse operations and say where each parameter slot went.
+
+    A slot is ``(operation index, parameter index)``. The slots come back in the order they were
+    given, so a gradient taken on the fused operations keeps the original circuit's order.
+
+    Examples
+    --------
+    >>> from ketjet.operations import CNOT, RX, RY
+    >>> ops, slots = fuse_slots([RX(0.1, 0), CNOT(0, 1), RY(0.2, 1)], [(2, 0), (0, 0)], 2)
+    >>> len(ops), slots
+    (1, [(0, 1), (0, 0)])
+    """
+    gates = flatten(operations)
+    groups = _groups(gates, k)
+    place: dict[int, tuple[int, int]] = {}  # gate -> its operation and first parameter there
+    for g, members in enumerate(groups):
+        offset = 0
+        for i in members:
+            place[i] = (g, offset)
+            offset += len(gates[i].params)
+    starts, start = [], 0
+    for op in operations:
+        starts.append(start)
+        start += len(op.operations) if isinstance(op, Block) else 1
+    moved = []
+    for i, j in slots:
+        op = operations[i]
+        inside, param = op._slot(j) if isinstance(op, Block) else (0, j)
+        g, offset = place[starts[i] + inside]
+        moved.append((g, offset + param))
+    return _build(gates, groups), moved

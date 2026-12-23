@@ -146,6 +146,12 @@ QS-804's acceptance: on every suite benchmark, fusion on is no slower than fusio
 - **Parameter-shift:** unchanged. It shifts a parameter, and the block is rebuilt from the shifted value.
 - **JAX backprop:** unchanged. The block's matrix is a product of traced matrices, and JAX differentiates through it.
 
+> **Implementation note (QS-805):** the native backend doesn't apply each derivative to the state. For each
+> observable it makes one pass that sums `R[r][c] = Σ conj(λ[r]) ψ[c]` over the other wires, and every parameter's
+> derivative is then `2 Re Σ D[r][c] R[r][c]` with the block's small derivative matrix `D`. A block with ten
+> parameters costs the same passes as one with one, and the scratch state is gone. Unfused gates use it too. NumPy,
+> the oracle, still applies each derivative.
+
 QS-805's acceptance: on random circuits, gradients with fusion on equal those with fusion off within the precision's
 tolerance, for every method and backend.
 

@@ -115,6 +115,40 @@ double inner_re(Phases<T> a, Phases<T> b) {
     return ketjet::inner_re(a.data(), b.data(), a.shape(0));
 }
 
+using Out = nb::ndarray<std::complex<double>, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
+template <typename T>
+unsigned check_transition(const Phases<T>& bra, const Phases<T>& ket, const Out& out,
+                          std::size_t dim) {
+    const std::uint64_t size = ket.shape(0);
+    if (size < 2 || !std::has_single_bit(size)) {
+        throw std::invalid_argument("the state's length must be a power of two, at least 2");
+    }
+    if (bra.shape(0) != size) throw std::invalid_argument("the states have different lengths");
+    if (out.shape(0) != dim || out.shape(1) != dim) {
+        throw std::invalid_argument("the output has the wrong shape");
+    }
+    return static_cast<unsigned>(std::countr_zero(size));
+}
+
+template <typename T>
+void transition_1q(Phases<T> bra, Phases<T> ket, unsigned wire, bool diagonal, Out out) {
+    const unsigned n = check_transition(bra, ket, out, 2);
+    if (wire >= n) throw std::invalid_argument("wire out of range");
+    nb::gil_scoped_release release;
+    ketjet::transition<2>(bra.data(), ket.data(), n, wire, wire, diagonal, out.data());
+}
+
+template <typename T>
+void transition_2q(Phases<T> bra, Phases<T> ket, unsigned wire0, unsigned wire1, bool diagonal,
+                   Out out) {
+    const unsigned n = check_transition(bra, ket, out, 4);
+    if (wire0 >= n || wire1 >= n) throw std::invalid_argument("wire out of range");
+    if (wire0 == wire1) throw std::invalid_argument("a 2-qubit gate needs two different wires");
+    nb::gil_scoped_release release;
+    ketjet::transition<4>(bra.data(), ket.data(), n, wire0, wire1, diagonal, out.data());
+}
+
 template <typename T>
 void bind_kernels(nb::module_& m) {
     // noconvert: a state of the wrong type is an error, never a silent copy (ADR-0009 D3).
@@ -138,6 +172,14 @@ void bind_kernels(nb::module_& m) {
           "place.");
     m.def("inner_re", &inner_re<T>, nb::arg("a").noconvert(), nb::arg("b").noconvert(),
           "Re <a|b>, the same on any number of threads.");
+    m.def("transition_1q", &transition_1q<T>, nb::arg("bra").noconvert(),
+          nb::arg("ket").noconvert(), nb::arg("wire"), nb::arg("diagonal"),
+          nb::arg("out").noconvert(),
+          "Write R, with <bra|D|ket> = sum(D * R) for every 2x2 matrix D on the wire, to out.");
+    m.def("transition_2q", &transition_2q<T>, nb::arg("bra").noconvert(),
+          nb::arg("ket").noconvert(), nb::arg("wire0"), nb::arg("wire1"), nb::arg("diagonal"),
+          nb::arg("out").noconvert(),
+          "Write R, with <bra|D|ket> = sum(D * R) for every 4x4 matrix D on the wires, to out.");
 }
 
 bool has_openmp() {

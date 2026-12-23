@@ -9,8 +9,8 @@ bit-for-bit the same on any number of threads (QS-707). Everything else (gates o
 wires, measurements and sampling) uses the NumPy backend's code on the same array (ADR-0009 D4).
 """
 
-from collections.abc import Iterable, Sequence
-from typing import Literal
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -18,7 +18,7 @@ import numpy.typing as npt
 from ketjet import _native
 from ketjet.adjoint import trainable_by_operation
 from ketjet.backends.numpy_backend import NumPyBackend
-from ketjet.fusion import check_fusion, fuse_operations
+from ketjet.fusion import Block, check_fusion, fuse_operations, fuse_slots
 from ketjet.kernels import apply_structured, n_wires_of
 from ketjet.observables import Observable
 from ketjet.operations import Operation
@@ -77,7 +77,7 @@ class NativeBackend(NumPyBackend):
     fusion
         Group neighbouring gates into blocks of at most this many wires and apply each in one
         pass (ADR-0010). ``None`` (default) applies every gate on its own. Use 1 or 2: wider
-        blocks run on the NumPy fallback. The adjoint gradient doesn't fuse yet.
+        blocks run on the NumPy fallback. The adjoint gradient fuses too.
 
     Examples
     --------
@@ -151,69 +151,84 @@ class NativeBackend(NumPyBackend):
         return self._apply(state, op, adjoint=False)
 
     def _apply(self, state: StateVector, op: Operation, *, adjoint: bool) -> StateVector:
-        """Apply ``op``, or its adjoint, to a checked state with the kernel its structure allows.
+        """Apply ``op``, or its adjoint, to a checked state."""
+        return self._applier(op, state.dtype, adjoint=adjoint)(state)
 
-        The adjoint of a gate has the same structure: diagonal, permutation or controlled.
+    def _applier(
+        self, op: Operation, dtype: np.dtype[Any], *, adjoint: bool
+    ) -> Callable[[StateVector], StateVector]:
+        """Return what applies ``op``, or its adjoint, with the kernel its structure allows.
+
+        The matrix is built once, here, so applying it to several states costs one build. The
+        adjoint of a gate has the same structure: diagonal, permutation or controlled.
         """
         kernel = self.kernel_for(op)
-        dtype = state.dtype
+        wires = op.all_wires
+        built = op.base_matrix(dtype) if kernel == "controlled" else op.matrix(dtype)
+        matrix = np.ascontiguousarray(built.conj().T if adjoint else built, dtype=dtype)
         if kernel == "numpy":
-            matrix = op.matrix(dtype)
-            return np.ascontiguousarray(
+            return lambda state: np.ascontiguousarray(
                 apply_structured(
                     state,
-                    matrix.conj().T if adjoint else matrix,
-                    op.all_wires,
+                    matrix,
+                    wires,
                     diagonal=op.is_diagonal,
                     permutation=op.is_permutation,
                 )
             )
+        run: Callable[..., None]
+        args: tuple[Any, ...]
         if kernel == "controlled":
-            base = op.base_matrix(dtype)
-            base = np.ascontiguousarray(base.conj().T if adjoint else base, dtype=dtype)
-            _native.apply_controlled_1q(
-                state, base, op.controls[0], op.control_values[0], op.wires[0]
-            )
-            return state
-        matrix = op.matrix(dtype)
-        matrix = np.ascontiguousarray(matrix.conj().T if adjoint else matrix, dtype=dtype)
-        wires = op.all_wires
-        if kernel in ("diagonal", "permutation"):
-            perm, phase = _phased_permutation(matrix)
-            if len(wires) == 1:
-                _native.apply_perm_1q(state, perm, phase, wires[0])
-            else:
-                _native.apply_perm_2q(state, perm, phase, wires[0], wires[1])
-        elif len(wires) == 1:
-            _native.apply_1q(state, matrix, wires[0])
+            run = _native.apply_controlled_1q
+            args = (matrix, op.controls[0], op.control_values[0], op.wires[0])
+        elif kernel in ("diagonal", "permutation"):
+            run = _native.apply_perm_1q if len(wires) == 1 else _native.apply_perm_2q
+            args = (*_phased_permutation(matrix), *wires)
         else:
-            _native.apply_2q(state, matrix, wires[0], wires[1])
-        return state
+            run = _native.apply_1q if len(wires) == 1 else _native.apply_2q
+            args = (matrix, *wires)
+
+        def apply(state: StateVector) -> StateVector:
+            run(state, *args)
+            return state
+
+        return apply
 
     @staticmethod
-    def _apply_derivative(state: StateVector, op: Operation, param_index: int) -> StateVector:
-        """Apply ``∂U/∂x`` for parameter ``param_index`` of ``op``, in place where it can.
+    def _overlaps(
+        op: Operation, params: Sequence[int], psi: StateVector, lambdas: Sequence[StateVector]
+    ) -> npt.NDArray[np.float64]:
+        """Return ``Re ⟨λ_m| ∂U/∂x_j |ψ⟩`` for every state ``λ_m`` and parameter ``j`` of ``op``.
 
-        The derivative isn't unitary: a diagonal gate's is diagonal, with zeros wherever a control
-        doesn't fire, and everything else's is dense.
+        On one or two wires it takes one pass over the state per ``λ``, however many parameters
+        there are, and no scratch state (ADR-0010 D5).
         """
-        dtype = state.dtype
-        d = np.ascontiguousarray(op.derivative_matrix(param_index, dtype), dtype=dtype)
         wires = op.all_wires
         if len(wires) > 2:
-            return np.ascontiguousarray(apply_structured(state, d, wires, diagonal=op.is_diagonal))
-        if op.is_diagonal:
-            perm = np.arange(len(d), dtype=np.uint8)
-            phase = np.ascontiguousarray(np.diagonal(d))
-            if len(wires) == 1:
-                _native.apply_perm_1q(state, perm, phase, wires[0])
-            else:
-                _native.apply_perm_2q(state, perm, phase, wires[0], wires[1])
-        elif len(wires) == 1:
-            _native.apply_1q(state, d, wires[0])
+            result = np.empty((len(lambdas), len(params)))
+            for column, j in enumerate(params):
+                d = op.derivative_matrix(j, psi.dtype)
+                mu = np.ascontiguousarray(
+                    apply_structured(psi, d, wires, diagonal=op.is_diagonal), dtype=psi.dtype
+                )
+                result[:, column] = [_native.inner_re(lam, mu) for lam in lambdas]
+                del mu  # free the scratch state before the next slot
+            return result
+        dim = 1 << len(wires)
+        matrices: Sequence[npt.NDArray[Any]]
+        if isinstance(op, Block):
+            matrices = op.derivative_matrices(params)
         else:
-            _native.apply_2q(state, d, wires[0], wires[1])
-        return state
+            matrices = [op.derivative_matrix(j) for j in params]
+        derivatives = np.array(matrices, dtype=np.complex128).reshape(len(params), dim * dim)
+        r = np.empty((len(lambdas), dim, dim), dtype=np.complex128)
+        gather: Callable[..., None] = (
+            _native.transition_1q if len(wires) == 1 else _native.transition_2q
+        )
+        for m, lam in enumerate(lambdas):
+            gather(lam, psi, *wires, op.is_diagonal, r[m])
+        overlaps: npt.NDArray[np.float64] = (r.reshape(-1, dim * dim) @ derivatives.T).real
+        return overlaps
 
     def adjoint_jacobian(
         self,
@@ -227,9 +242,12 @@ class NativeBackend(NumPyBackend):
         """Adjoint Jacobian on the C++ kernels (QS-707).
 
         The same algorithm and contract as :func:`ketjet.adjoint.adjoint_jacobian`, the oracle it's
-        tested against: one backward pass that undoes one gate at a time, holding ``2 + M``
-        states for ``M`` observables plus one scratch state, whatever the circuit's depth. The
-        result is bit-for-bit the same on any number of threads (ADR-0009 D5).
+        tested against: one backward pass that undoes one gate, or one fused block, at a time. It
+        holds ``1 + M`` states for ``M`` observables, plus one scratch state for a trainable gate
+        on more than two wires, whatever the circuit's depth. Each gate or block takes one pass per
+        observable for all its parameters together.
+
+        The result is bit-for-bit the same on any number of threads (ADR-0009 D5).
 
         Raises
         ------
@@ -243,19 +261,21 @@ class NativeBackend(NumPyBackend):
         if not by_op:
             return jac
 
+        if self.fusion is not None:
+            ops, slots = fuse_slots(ops, trainable, self.fusion)
+            by_op = trainable_by_operation(ops, slots)
         psi = super().apply_operations(self.zero_state(n_wires, dtype), ops)
         lambdas = [_own(obs.apply(psi), psi) for obs in observables]
 
         first = min(by_op)  # gates before the first trainable one don't affect any gradient
         for k in range(len(ops) - 1, first - 1, -1):
             op = ops[k]
-            psi = self._apply(psi, op, adjoint=True)  # now |ψ_{k-1}⟩
-            for column, j in by_op.get(k, ()):
-                mu = self._apply_derivative(psi.copy(), op, j)
-                for m, lam in enumerate(lambdas):
-                    jac[m, column] = 2 * _native.inner_re(lam, mu)
-                del mu  # free the scratch state before the next slot
+            undo = self._applier(op, psi.dtype, adjoint=True)
+            psi = undo(psi)  # now |ψ_{k-1}⟩
+            if k in by_op:
+                columns, params = zip(*by_op[k], strict=True)
+                jac[:, columns] = 2 * self._overlaps(op, params, psi, lambdas)
             if k > first:
                 for m in range(len(lambdas)):
-                    lambdas[m] = self._apply(lambdas[m], op, adjoint=True)
+                    lambdas[m] = undo(lambdas[m])
         return jac

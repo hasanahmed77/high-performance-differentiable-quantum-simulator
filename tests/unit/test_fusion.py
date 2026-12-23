@@ -16,9 +16,11 @@ from ketjet.fusion import (
     GateShape,
     flatten,
     fuse_operations,
+    fuse_slots,
     gate_shape,
     group,
 )
+from ketjet.gradients import grad, jacobian, vjp
 from ketjet.observables import X, Z
 from ketjet.operations import Operation, Parameter
 from tests.random_circuits import random_circuit, symbolize
@@ -240,6 +242,73 @@ class TestBlock:
     def test_a_block_outside_the_state_raises(self, backend: Backend[Any]) -> None:
         with pytest.raises(ValueError, match="Block uses wire"):
             backend.apply_operation(backend.zero_state(1), Block([ops.H(0), ops.CNOT(0, 1)]))
+
+
+class TestGradients:
+    """The acceptance criterion of QS-805: gradients are the same with fusion on and off."""
+
+    OBSERVABLES = (Z(0), X(1) @ Z(3))
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    @pytest.mark.parametrize("k", [1, 2, 3])
+    @pytest.mark.parametrize("method", ["adjoint", "parameter-shift"])
+    def test_every_backend_and_method_matches_the_unfused_oracle(
+        self, backend: Backend[Any], method: Any, k: int, dtype: Any
+    ) -> None:
+        for seed in range(3):
+            circuit, values = _symbolic(seed)
+            want = jacobian(circuit, self.OBSERVABLES, values)
+            got = jacobian(
+                circuit,
+                self.OBSERVABLES,
+                values,
+                method=method,
+                backend=backend,
+                dtype=dtype,
+                fusion=k,
+            )
+            assert_close(got, want, dtype)
+
+    @pytest.mark.parametrize("dtype", DTYPES)
+    @pytest.mark.parametrize("k", SIZES)
+    @pytest.mark.parametrize("seed", range(8))
+    def test_the_native_adjoint_on_blocks(self, seed: int, k: int, dtype: Any) -> None:
+        circuit, values = _symbolic(seed, depth=40)
+        engine = NativeBackend(fusion=k)
+        got = jacobian(circuit, self.OBSERVABLES, values, backend=engine, dtype=dtype)
+        assert_close(got, jacobian(circuit, self.OBSERVABLES, values), dtype)
+
+    def test_finite_differences_agree(self) -> None:
+        circuit, values = _symbolic(3)
+        got = grad(circuit, Z(0), values, method="finite-diff", fusion=2)
+        np.testing.assert_allclose(got, grad(circuit, Z(0), values), atol=1e-6)
+
+    def test_vjp_takes_it(self) -> None:
+        circuit, values = _symbolic(4)
+        v = [0.5, -2.0]
+        got = vjp(circuit, self.OBSERVABLES, values, v, backend=NativeBackend(), fusion=2)
+        np.testing.assert_allclose(got, vjp(circuit, self.OBSERVABLES, values, v), atol=1e-12)
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_shared_products_give_each_derivative(self, seed: int) -> None:
+        rng = np.random.default_rng(seed)
+        block = Block(random_circuit(3, 8, rng))
+        every = range(len(block.params))
+        shared = block.derivative_matrices(every)
+        assert len(shared) == len(block.params)
+        for j, d in zip(every, shared, strict=True):
+            np.testing.assert_allclose(d, block.derivative_matrix(j), atol=1e-12)
+
+    def test_slots_follow_their_gates_into_blocks(self) -> None:
+        gates = [ops.RX(0.1, 0), ops.Rot(0.2, 0.3, 0.4, 2), ops.CNOT(0, 1), ops.RY(0.5, 1)]
+        gates = [Block(gates[:1]), *gates[1:]]  # a block already there is opened up
+        slots = [(3, 0), (1, 2), (0, 0)]
+        fused, moved = fuse_slots(gates, slots, 2)
+        assert [fused[i].params[j] for i, j in moved] == [0.5, 0.4, 0.1]
+
+    def test_a_slot_that_does_not_exist_is_an_error(self) -> None:
+        with pytest.raises(ValueError, match=r"Trainable slot \(0, 1\) doesn't exist"):
+            NativeBackend(fusion=2).adjoint_jacobian(1, [ops.RX(0.1, 0)], [Z(0)], [(0, 1)])
 
 
 class TestFusePass:

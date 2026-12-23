@@ -33,6 +33,24 @@ def apply_controlled_1q(
 def inner_re(a: _Complex, b: _Complex) -> float:
     """Return ``Re <a|b>``, bit-for-bit the same on any number of threads."""
 
+def transition_1q(
+    bra: _Complex, ket: _Complex, wire: int, diagonal: bool, out: npt.NDArray[np.complex128]
+) -> None:
+    """Write ``R`` to ``out``: ``<bra|D|ket> = sum(D * R)`` for every 2x2 ``D`` on the wire.
+
+    With ``diagonal``, only the diagonal of ``R`` is computed, which is enough for a diagonal ``D``.
+    """
+
+def transition_2q(
+    bra: _Complex,
+    ket: _Complex,
+    wire0: int,
+    wire1: int,
+    diagonal: bool,
+    out: npt.NDArray[np.complex128],
+) -> None:
+    """Write ``R`` to ``out`` as :func:`transition_1q` does, for 4x4 matrices on two wires."""
+
 def has_openmp() -> bool:
     """Return whether this module was built with OpenMP."""
 

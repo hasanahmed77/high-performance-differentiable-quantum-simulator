@@ -283,6 +283,72 @@ TEST_CASE("inner_re is the same bit for bit on 1 and 4 threads") {
     CHECK(results[0] == results[1]);
 }
 
+// <bra| D |ket> with D applied by the dense kernels, against the sum of D times the transition
+// matrix, on every wire placement.
+template <typename T>
+void check_every_transition(double tolerance) {
+    std::mt19937_64 rng(805);
+    constexpr unsigned n = 4;
+    const std::size_t size = std::size_t{1} << n;
+    const auto bra = random_values<T>(size, rng);
+    const auto ket = random_values<T>(size, rng);
+    const auto d = random_values<T>(16, rng);
+    const auto check = [&](const std::vector<std::complex<T>>& applied, unsigned dim,
+                           const std::complex<double>* r, const std::complex<double>* diag) {
+        std::complex<double> expected = 0, actual = 0;
+        for (std::size_t i = 0; i < size; ++i) {
+            expected += std::conj(std::complex<double>(bra[i])) * std::complex<double>(applied[i]);
+        }
+        for (unsigned e = 0; e < dim * dim; ++e) actual += std::complex<double>(d[e]) * r[e];
+        CHECK(std::abs(actual - expected) <= tolerance);
+        for (unsigned a = 0; a < dim; ++a) {
+            for (unsigned b = 0; b < dim; ++b) {
+                CHECK(diag[a * dim + b] == (a == b ? r[a * dim + b] : 0.0));
+            }
+        }
+    };
+    for (unsigned w0 = 0; w0 < n; ++w0) {
+        std::complex<double> r[16], diag[16];
+        auto applied = ket;
+        ketjet::apply_1q(applied.data(), n, w0, d.data());
+        ketjet::transition<2>(bra.data(), ket.data(), n, w0, w0, false, r);
+        ketjet::transition<2>(bra.data(), ket.data(), n, w0, w0, true, diag);
+        check(applied, 2, r, diag);
+        for (unsigned w1 = 0; w1 < n; ++w1) {
+            if (w1 == w0) continue;
+            applied = ket;
+            ketjet::apply_2q(applied.data(), n, w0, w1, d.data());
+            ketjet::transition<4>(bra.data(), ket.data(), n, w0, w1, false, r);
+            ketjet::transition<4>(bra.data(), ket.data(), n, w0, w1, true, diag);
+            check(applied, 4, r, diag);
+        }
+    }
+}
+
+TEST_CASE("the transition matrix gives every matrix element, double") {
+    check_every_transition<double>(1e-12);
+}
+
+TEST_CASE("the transition matrix gives every matrix element, float") {
+    check_every_transition<float>(1e-4);
+}
+
+TEST_CASE("the transition matrix is the same bit for bit on 1 and 4 threads") {
+    constexpr unsigned n = 16;
+    static_assert((std::uint64_t{1} << n) >= ketjet::parallel_threshold);
+    std::mt19937_64 rng(8050);
+    const auto bra = random_values<float>(std::size_t{1} << n, rng);
+    const auto ket = random_values<float>(std::size_t{1} << n, rng);
+    std::complex<double> r[2][16];
+    for (int run : {0, 1}) {
+#ifdef _OPENMP
+        omp_set_num_threads(run == 0 ? 1 : 4);
+#endif
+        ketjet::transition<4>(bra.data(), ket.data(), n, 11, 2, false, r[run]);
+    }
+    for (unsigned e = 0; e < 16; ++e) CHECK(r[0][e] == r[1][e]);
+}
+
 TEST_CASE("a state above the threading threshold is the same on 1 and 4 threads") {
     // ADR-0009 D5: no thread writes another's amplitudes, so the result is bit-for-bit the same.
     // Without OpenMP this still checks the large-state loops under the sanitizers.
