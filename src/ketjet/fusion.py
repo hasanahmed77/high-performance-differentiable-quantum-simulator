@@ -5,8 +5,12 @@ keeps them, parameters and all. Its matrix is multiplied out from the current pa
 time it's applied, so a trainable circuit fuses as well as a fixed one, and one pass over the state
 replaces one pass per gate.
 
-Which gates go together depends only on the wires they act on, never on parameter values. The
-grouping is cached, so a training loop groups its gates once.
+Which gates go together depends only on their wires and on what kind of gates they are, never on
+parameter values. The grouping is cached, so a training loop groups its gates once.
+
+Blocks of up to two wires only form where one pass is estimated to be cheaper than the passes it
+replaces, from measured costs: a CZ touches a quarter of the state, so it's better left alone than
+turned into half of a dense two-wire pass (ADR-0010 D4, QS-804).
 
 Fusion regroups gates that act on different wires, so the blocks may hold the gates, and their
 parameters, in another order than the circuit. The order on each wire never changes.
@@ -15,7 +19,7 @@ parameters, in another order than the circuit. The order on each wire never chan
 import functools
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -24,7 +28,17 @@ from ketjet.gates import GateSpec, Matrix
 from ketjet.operations import GateKey, Operation, ParamLike
 from ketjet.statevector import DTypeLike, as_complex_dtype
 
-__all__ = ["MAX_FUSION", "Block", "BlockKey", "check_fusion", "flatten", "fuse_operations", "group"]
+__all__ = [
+    "MAX_FUSION",
+    "Block",
+    "BlockKey",
+    "GateShape",
+    "check_fusion",
+    "flatten",
+    "fuse_operations",
+    "gate_shape",
+    "group",
+]
 
 BLOCK: Final = "Block"
 """The gate name of a :class:`Block`."""
@@ -36,6 +50,33 @@ GROUPING_CACHE_SIZE: Final = 128
 
 Kind = Literal["diagonal", "permutation", "dense"]
 """What a block's matrix looks like, known from its gates without looking at the numbers."""
+
+BLOCK_COST: Final[Mapping[tuple[int, Kind], float]] = {
+    (1, "diagonal"): 0.35,
+    (1, "permutation"): 0.42,
+    (1, "dense"): 0.52,
+    (2, "diagonal"): 0.89,
+    (2, "permutation"): 0.89,
+    (2, "dense"): 1.00,
+}
+"""Cost of one pass over the state by ``(wires, kind)``, relative to a dense two-wire pass.
+
+Measured on the native backend at 20 qubits on one thread (ADR-0010 D4)."""
+
+PHASE_COST: Final[Mapping[int, float]] = {1: 0.27, 2: 0.18}
+"""Cost of a gate that only rescales the amplitudes where every one of its wires is 1."""
+
+CONTROLLED_COST: Final[Mapping[Kind, float]] = {
+    "diagonal": 0.89,
+    "permutation": 0.60,
+    "dense": 0.36,
+}
+"""Cost of a gate with one target and one control, which leaves half of the state alone."""
+
+COSTED_WIRES: Final = 2
+"""The largest ``k`` the costs cover. Wider blocks have none measured, so they group freely."""
+
+_PHASE_GATES: Final = frozenset({"I", "Z", "S", "Sdg", "T", "Tdg", "PhaseShift"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,10 +102,18 @@ class BlockKey:
 def _apply_to_rows(
     acc: npt.NDArray[np.complex128], matrix: npt.NDArray[Any], axes: Sequence[int]
 ) -> npt.NDArray[np.complex128]:
-    """Multiply ``acc``, a matrix with one axis per row qubit, by a gate on ``axes``."""
-    j = len(axes)
-    out = np.tensordot(matrix.reshape((2,) * (2 * j)), acc, axes=(range(j, 2 * j), axes))
-    return np.moveaxis(out, range(j), axes)
+    """Multiply ``acc``, a ``2**n``-row matrix, by a gate on the row qubits ``axes``."""
+    j, first = len(axes), min(axes)
+    size = acc.shape[0]
+    if max(axes) - first == j - 1:  # neighbouring qubits: one matmul, several times faster
+        if any(a != first + i for i, a in enumerate(axes)):
+            order = [axes.index(first + i) for i in range(j)]
+            tensor = matrix.reshape((2,) * (2 * j))
+            matrix = tensor.transpose(order + [j + i for i in order]).reshape(1 << j, 1 << j)
+        return (matrix @ acc.reshape(1 << first, 1 << j, -1)).reshape(size, size)
+    rows = acc.reshape((2,) * (size.bit_length() - 1) + (size,))
+    out = np.tensordot(matrix.reshape((2,) * (2 * j)), rows, axes=(range(j, 2 * j), axes))
+    return np.moveaxis(out, range(j), axes).reshape(size, size)
 
 
 def kind_of(flags: Iterable[tuple[bool, bool]]) -> Kind:
@@ -185,10 +234,10 @@ class Block(Operation):
         """Multiply one matrix per gate, each on its gate's wires, into one on the block's."""
         at = {w: i for i, w in enumerate(self.wires)}
         size = 1 << len(self.wires)
-        acc = np.eye(size, dtype=np.complex128).reshape((2,) * len(self.wires) + (size,))
+        acc = np.eye(size, dtype=np.complex128)
         for op, matrix in zip(self.operations, matrices, strict=True):
             acc = _apply_to_rows(acc, matrix, [at[w] for w in op.all_wires])
-        return acc.reshape(size, size).astype(as_complex_dtype(dtype), copy=False)
+        return acc.astype(as_complex_dtype(dtype), copy=False)
 
     def base_matrix(self, dtype: DTypeLike = np.complex128) -> Matrix:
         """Matrix of the block: a block has no controls of its own."""
@@ -279,26 +328,76 @@ def check_fusion(fusion: int) -> int:
     return int(fusion)
 
 
+class GateShape(NamedTuple):
+    """What grouping needs to know about a gate: nothing here depends on its parameter values.
+
+    Attributes
+    ----------
+    wires
+        Every wire it acts on, controls included.
+    kind
+        Structure of its matrix.
+    cost
+        Cost of applying it on its own, relative to a dense two-wire pass.
+    """
+
+    wires: tuple[int, ...]
+    kind: Kind
+    cost: float
+
+
+def gate_shape(spec: GateSpec, wires: Sequence[int], controls: Sequence[int] = ()) -> GateShape:
+    """Describe a gate for :func:`group`.
+
+    Examples
+    --------
+    >>> from ketjet.gates import get_gate
+    >>> gate_shape(get_gate("Z"), [1], [0])
+    GateShape(wires=(0, 1), kind='diagonal', cost=0.18)
+    """
+    every = (*controls, *wires)
+    kind = kind_of([(spec.is_diagonal, spec.is_permutation)])
+    n = len(every)
+    if n > COSTED_WIRES:
+        cost = float("inf")  # never compared: it's a barrier wherever costs are used
+    elif spec.name in _PHASE_GATES:
+        cost = PHASE_COST[n]
+    elif controls:
+        cost = CONTROLLED_COST[kind]
+    else:
+        cost = BLOCK_COST[n, kind]
+    return GateShape(every, kind, cost)
+
+
 @dataclass(slots=True, eq=False)
 class _Open:
     """A group that can still grow."""
 
     wires: frozenset[int]
     members: list[int]
+    kind: Kind
+    cost: float
+
+
+def _merged_kind(kinds: Iterable[Kind]) -> Kind:
+    return kind_of((kind == "diagonal", kind == "permutation") for kind in kinds)
 
 
 @functools.lru_cache(maxsize=GROUPING_CACHE_SIZE)
-def group(wires: tuple[tuple[int, ...], ...], k: int) -> tuple[tuple[int, ...], ...]:
-    """Group gates greedily into blocks of at most ``k`` wires (ADR-0010 D3).
+def group(gates: tuple[GateShape, ...], k: int) -> tuple[tuple[int, ...], ...]:
+    """Group gates greedily into blocks of at most ``k`` wires (ADR-0010 D3, D4).
 
     The scan keeps at most one open group per wire. A gate joins the open groups on its wires that
     fit within ``k`` wires together with it, the ones adding the fewest wires first. The others
     close. A gate wider than ``k`` closes every group on its wires and stays alone.
 
+    With ``k`` up to 2, a gate only joins if the merged pass costs no more than the passes it
+    replaces. Otherwise the groups on its wires close and it starts its own.
+
     Parameters
     ----------
-    wires
-        Every wire each gate acts on, controls included, in circuit order.
+    gates
+        The shape of every gate, in circuit order.
     k
         The largest group, in wires.
 
@@ -310,30 +409,43 @@ def group(wires: tuple[tuple[int, ...], ...], k: int) -> tuple[tuple[int, ...], 
 
     Examples
     --------
-    >>> group(((0,), (1,), (0, 1), (2,), (1, 2)), 2)
-    ((0, 1, 2), (3, 4))
-    >>> group(((0,), (1,), (0, 1), (2,), (1, 2)), 1)
-    ((0,), (1,), (2,), (3,), (4,))
+    >>> from ketjet.gates import get_gate
+    >>> h, x, z = get_gate("H"), get_gate("X"), get_gate("Z")
+    >>> group((gate_shape(h, [0]), gate_shape(h, [1]), gate_shape(x, [1], [0])), 2)
+    ((0, 1, 2),)
+
+    A CZ touches a quarter of the state, so widening an H to take it in doesn't pay:
+
+    >>> group((gate_shape(h, [0]), gate_shape(z, [1], [0])), 2)
+    ((0,), (1,))
     """
+    costed = k <= COSTED_WIRES
     done: list[tuple[int, ...]] = []
     open_on: dict[int, _Open] = {}
-    for i, gate_wires in enumerate(wires):
+    for i, (gate_wires, gate_kind, gate_cost) in enumerate(gates):
         gate = frozenset(gate_wires)
         touching = list(dict.fromkeys(open_on[w] for w in gate_wires if w in open_on))
         touching.sort(key=lambda g: (len(g.wires - gate), g.members[0]))
-        joined, members = gate, [i]
+        joined, joining = gate, list[_Open]()
         for g in touching:
             if len(joined | g.wires) <= k:
                 joined |= g.wires
-                members += g.members
-            else:
+                joining.append(g)
+        kind, cost = gate_kind, gate_cost
+        if joining and costed:
+            kind = _merged_kind([gate_kind, *(g.kind for g in joining)])
+            cost = BLOCK_COST[len(joined), kind]
+            if cost > gate_cost + sum(g.cost for g in joining):
+                joined, joining, kind, cost = gate, [], gate_kind, gate_cost
+        for g in touching:
+            if g not in joining:
                 done.append(tuple(g.members))
             for w in g.wires:
                 del open_on[w]
         if len(gate) > k:
             done.append((i,))
             continue
-        merged = _Open(joined, sorted(members))
+        merged = _Open(joined, sorted([i, *(m for g in joining for m in g.members)]), kind, cost)
         for w in joined:
             open_on[w] = merged
     left = sorted(dict.fromkeys(open_on.values()), key=lambda g: g.members[0])
@@ -341,7 +453,7 @@ def group(wires: tuple[tuple[int, ...], ...], k: int) -> tuple[tuple[int, ...], 
 
 
 def fuse_operations(operations: Iterable[Operation], k: int) -> list[Operation]:
-    """Fuse neighbouring gates into blocks of at most ``k`` wires.
+    """Fuse neighbouring gates into blocks of at most ``k`` wires, where :func:`group` says to.
 
     A group of one gate stays that gate. Blocks already present are opened up and grouped afresh.
 
@@ -353,5 +465,6 @@ def fuse_operations(operations: Iterable[Operation], k: int) -> list[Operation]:
     [3, 1]
     """
     gates = flatten(operations)
-    groups = group(tuple(op.all_wires for op in gates), check_fusion(k))
+    shapes = tuple(gate_shape(op.spec, op.wires, op.controls) for op in gates)
+    groups = group(shapes, check_fusion(k))
     return [gates[g[0]] if len(g) == 1 else Block(gates[i] for i in g) for g in groups]

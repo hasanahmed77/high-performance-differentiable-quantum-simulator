@@ -9,7 +9,16 @@ from ketjet import operations as ops
 from ketjet.backends import Backend, NativeBackend, get_backend
 from ketjet.circuit import Circuit
 from ketjet.compiler import fuse, pipeline
-from ketjet.fusion import MAX_FUSION, Block, flatten, fuse_operations, group
+from ketjet.fusion import (
+    BLOCK_COST,
+    MAX_FUSION,
+    Block,
+    GateShape,
+    flatten,
+    fuse_operations,
+    gate_shape,
+    group,
+)
 from ketjet.observables import X, Z
 from ketjet.operations import Operation, Parameter
 from tests.random_circuits import random_circuit, symbolize
@@ -39,20 +48,29 @@ def _embedded(op: Operation, n: int) -> np.ndarray:
     return np.stack(columns, axis=1)
 
 
+def _dense(*wires: tuple[int, ...]) -> tuple[GateShape, ...]:
+    """Dense gates on these wires: at up to two wires, merging them always pays."""
+    return tuple(GateShape(w, "dense", BLOCK_COST.get((len(w), "dense"), np.inf)) for w in wires)
+
+
+def _shapes(gates: list[Operation]) -> tuple[GateShape, ...]:
+    return tuple(gate_shape(op.spec, op.wires, op.controls) for op in gates)
+
+
 class TestGroup:
     def test_a_run_on_one_wire_is_one_group(self) -> None:
-        assert group(((0,), (0,), (0,)), 1) == ((0, 1, 2),)
+        assert group(_dense((0,), (0,), (0,)), 1) == ((0, 1, 2),)
 
     def test_single_wire_gates_join_their_two_wire_neighbour(self) -> None:
-        assert group(((0,), (1,), (0, 1), (1,)), 2) == ((0, 1, 2, 3),)
+        assert group(_dense((0,), (1,), (0, 1), (1,)), 2) == ((0, 1, 2, 3),)
 
     def test_a_group_that_does_not_fit_closes_and_the_rest_still_joins(self) -> None:
         # Gate 3 on (1, 2) can't join the block on (0, 1), but takes gate 1 on wire 2 along.
-        assert group(((0, 1), (2,), (0,), (1, 2)), 2) == ((0, 2), (1, 3))
+        assert group(_dense((0, 1), (2,), (0,), (1, 2)), 2) == ((0, 2), (1, 3))
 
     def test_a_gate_wider_than_k_is_a_barrier_on_its_wires_only(self) -> None:
         wires = ((0,), (3,), (0, 1, 2), (0,), (3,))
-        assert group(wires, 2) == ((0,), (2,), (1, 4), (3,))
+        assert group(_dense(*wires), 2) == ((0,), (2,), (1, 4), (3,))
 
     def test_no_gates_no_groups(self) -> None:
         assert group((), 2) == ()
@@ -62,8 +80,9 @@ class TestGroup:
     def test_groups_partition_the_circuit_and_never_swap_gates_on_a_wire(
         self, seed: int, k: int
     ) -> None:
-        wires = tuple(op.all_wires for op in _random(seed).operations)
-        groups = group(wires, k)
+        gates = list(_random(seed).operations)
+        wires = [op.all_wires for op in gates]
+        groups = group(_shapes(gates), k)
         order = [i for g in groups for i in g]
         assert sorted(order) == list(range(len(wires)))
         for w in range(N_WIRES):
@@ -77,6 +96,72 @@ class TestGroup:
         for angle in (0.1, 0.2, 0.3):
             fuse_operations(Circuit(2).rx(angle, 0).cnot(0, 1).ry(angle, 1).operations, 2)
         assert (group.cache_info().misses, group.cache_info().hits) == (1, 2)
+
+
+class TestCostRule:
+    """Which gates are worth merging (QS-804, ADR-0010 D4)."""
+
+    @pytest.mark.parametrize(
+        ("gates", "groups"),
+        [
+            # A quarter-state gate is cheaper alone than inside a wider block.
+            ([ops.H(0), ops.CZ(0, 1)], ((0,), (1,))),
+            ([ops.RZ(0.1, 0), ops.CZ(0, 1)], ((0,), (1,))),
+            # Another cheap gate on the same wires doesn't pay for a full pass either.
+            ([ops.CZ(0, 1), ops.CZ(0, 1)], ((0,), (1,))),
+            # It joins a block that covers its wires already: that costs nothing.
+            ([ops.H(0), ops.CNOT(0, 1), ops.CZ(0, 1)], ((0, 1, 2),)),
+            # A CNOT is dear enough for a dense or diagonal neighbour to be worth taking in.
+            ([ops.H(0), ops.CNOT(0, 1)], ((0, 1),)),
+            ([ops.CNOT(0, 1), ops.CNOT(1, 0)], ((0, 1),)),
+            # Two single-wire gates and a CZ between them pay for one dense pass together.
+            ([ops.H(0), ops.H(1), ops.CZ(0, 1)], ((0, 1, 2),)),
+            # Runs on one wire always merge, whatever their kind.
+            ([ops.T(0), ops.H(0), ops.RZ(0.1, 0)], ((0, 1, 2),)),
+        ],
+    )
+    def test_gates_merge_only_where_it_pays(
+        self, gates: list[Operation], groups: tuple[tuple[int, ...], ...]
+    ) -> None:
+        assert group(_shapes(gates), 2) == groups
+
+    def test_a_cz_ladder_keeps_its_fast_kernel(self) -> None:
+        ladder: list[Operation] = [ops.CZ(w, w + 1) for w in range(N_WIRES - 1)]
+        assert fuse_operations(ladder, 2) == ladder
+
+    def test_the_qft_keeps_its_controlled_phases(self) -> None:
+        gates = [
+            op
+            for w in range(N_WIRES)
+            for op in (
+                ops.H(w),
+                *(ops.ctrl(ops.PhaseShift(0.3, w), [c]) for c in range(w + 1, N_WIRES)),
+            )
+        ]
+        phases = [op for op in gates if op.controls]
+        alone = [op for op in fuse_operations(gates, 2) if op.controls]
+        assert sorted(map(repr, alone)) == sorted(map(repr, phases))
+
+    def test_layers_of_rz_stay_diagonal(self) -> None:
+        layers = [ops.RZ(0.1, w) for _ in range(3) for w in range(N_WIRES)]
+        fused = fuse_operations(layers, 2)
+        assert len(fused) == N_WIRES
+        assert all(op.is_diagonal for op in fused)
+
+    def test_wider_blocks_group_freely(self) -> None:
+        assert group(_shapes([ops.H(0), ops.CZ(0, 1), ops.CZ(1, 2)]), 3) == ((0, 1, 2),)
+
+    @pytest.mark.parametrize("seed", range(20))
+    def test_the_estimate_never_gets_worse(self, seed: int) -> None:
+        gates = [op for op in _random(seed).operations if len(op.all_wires) <= 2]
+        fused = fuse_operations(gates, 2)
+        cost = sum(
+            BLOCK_COST[len(op.wires), op.kind]
+            if isinstance(op, Block)
+            else gate_shape(op.spec, op.wires, op.controls).cost
+            for op in fused
+        )
+        assert cost <= sum(shape.cost for shape in _shapes(gates)) + 1e-9
 
 
 class TestBlock:
@@ -180,8 +265,8 @@ class TestFusePass:
         assert len(fuse(4)(fuse(1)(circuit))) < len(fuse(1)(circuit))
 
     def test_it_prints_serializes_and_inverts(self) -> None:
-        fused = fuse(2)(Circuit(3).h(0).crx(0.5, 0, 1).x(2))
-        assert repr(fused) == "Circuit(3) [Block([H(0), CRX(0.5, 0, 1)]), X(2)]"
+        fused = fuse(2)(Circuit(3).rx(0.5, 0).cnot(0, 1).x(2))
+        assert repr(fused) == "Circuit(3) [Block([RX(0.5, 0), CNOT(0, 1)]), X(2)]"
         assert Circuit.from_json(fused.to_json()) == fused
         both = Circuit(3, [*fused, *fused.inverse()])
         assert_close(both.state(), Circuit(3).state(), np.complex128)

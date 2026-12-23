@@ -115,9 +115,26 @@ A block's kind comes from its gates' structure, never from inspecting the number
 - all gates permutations with phases → **permutation** block, applied as a phased permutation;
 - otherwise → **dense**.
 
-One rule protects the fast paths: **a diagonal or permutation gate never widens a dense block.** It joins a dense
-block only if the block already covers its wires. Otherwise it closes the dense block and starts its own. A dense
-1-wire block next to a CZ stays two passes, a dense one and a quarter-state one, rather than one dense 2-wire pass.
+One rule protects the fast paths: **gates merge only where the merged pass is estimated to cost no more than the
+passes it replaces.** The costs are measured on the native backend (20 qubits, one thread), relative to a dense
+2-wire pass:
+
+| Pass | 1 wire | 2 wires |
+|---|---|---|
+| Phase gate (Z, S, T, PhaseShift; CZ, CPhase) | 0.27 | 0.18 |
+| Controlled dense gate | | 0.36 |
+| CNOT, CY | | 0.60 |
+| Diagonal | 0.35 | 0.89 |
+| Permutation | 0.42 | 0.89 |
+| Dense | 0.52 | 1.00 |
+
+An `H` next to a CZ stays two passes (0.52 + 0.18 < 1.00). Next to a CNOT it merges (0.52 + 0.60 > 1.00). The rule
+applies at `k` up to 2. Wider blocks have no measured costs, so they group by D3 alone.
+
+> **Amended 2026-12-22 (QS-804), approved by the PO.** The original rule was "a diagonal or permutation gate never
+> widens a dense block". Measured, it forced more passes than it saved. Speedup over no fusion on the native backend
+> at 20 qubits and 6 threads, original rule against this one, in quick runs on a PC in normal use: VQE circuit 1.45x
+> and 2.01x, QML circuit 1.23x and 1.71x, random circuit 1.92x and 2.11x, CNOT layers 1.00x and 1.15x.
 
 QS-804's acceptance: on every suite benchmark, fusion on is no slower than fusion off.
 

@@ -33,7 +33,15 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 
-from ketjet.fusion import Block, BlockKey, check_fusion, fuse_operations, group, kind_of
+from ketjet.fusion import (
+    Block,
+    BlockKey,
+    check_fusion,
+    fuse_operations,
+    gate_shape,
+    group,
+    kind_of,
+)
 from ketjet.kernels import n_wires_of
 from ketjet.measurements import (
     Probabilities,
@@ -528,7 +536,8 @@ def _fuse_structure(structure: Structure, k: int) -> tuple[Structure, tuple[int,
     offsets = np.cumsum([0, *(_num_params(g) for g, *_ in gates)]).tolist()
     fused: list[GateStructure] = []
     order: list[int] = []
-    for members in group(tuple(controls + wires for _, wires, controls, _ in gates), k):
+    shapes = tuple(gate_shape(gate_spec(g), wires, controls) for g, wires, controls, _ in gates)
+    for members in group(shapes, k):
         order.extend(s for i in members for s in range(offsets[i], offsets[i + 1]))
         if len(members) == 1:
             fused.append(gates[members[0]])
