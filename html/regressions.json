@@ -1,1 +1,1 @@
-{"regressions": [["benchmarks.JAXState.time_state(12)", "graphs/branch-main/jax/machine-github-actions/python-3.13/benchmarks.JAXState.time_state.json", {}, 0, 0.0015555350000227008, 0.0008933555000112392, [[163, 177, 0.0008933555000112392, 0.0015555350000227008]]]]}
+{"regressions": []}
