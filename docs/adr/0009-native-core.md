@@ -130,6 +130,17 @@ asks for it.
   runs in C++, and a test checks that the benchmark circuits' gates run natively.
 - **Sprint 9:** SIMD with runtime dispatch (QS-705), specialized diagonal, permutation and controlled kernels
   (QS-706), and the native adjoint (QS-707).
+- **SIMD (QS-705, amended 2026-12-24):**
+  - Every gate kernel and gradient sum has a vector version: AVX2 with FMA on x86-64, and NEON on 64-bit ARM. AVX-512
+    is left out, since nothing in the project can run it (the PO's decision, 2026-12-15).
+  - They're written once over a small vector type, in `src/native/simd/`. Only `avx2.cpp` is compiled for AVX2, and
+    it's called only after a check of the processor when the module loads. So one wheel still runs on any x86-64, with
+    the scalar kernels as the fallback.
+  - `ketjet.native_info()["simd"]` says which is in use, and `KETJET_SIMD=0` turns them off.
+  - Results stay bit-for-bit the same for any thread count (D5). SIMD and scalar results agree within rounding, but not
+    bit for bit, because a fused multiply-add rounds once.
+  - **Where it helps:** while the state fits in the processor's cache. At 20 qubits on 6 threads, memory is the limit
+    and most kernels gain nothing.
 
 ### D5. Threads: OpenMP, deterministic, configurable
 

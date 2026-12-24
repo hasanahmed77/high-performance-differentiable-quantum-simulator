@@ -11,7 +11,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT})
 find_package(nanobind CONFIG REQUIRED)
 
-nanobind_add_module(_native STABLE_ABI NB_STATIC src/native/module.cpp)
+# The SIMD kernels need no compiler flags: avx2.cpp turns AVX2 on for itself, and dispatch.cpp checks
+# the processor when the module loads (QS-705).
+nanobind_add_module(_native STABLE_ABI NB_STATIC src/native/module.cpp
+                    src/native/simd/dispatch.cpp src/native/simd/avx2.cpp src/native/simd/neon.cpp)
 target_include_directories(_native PRIVATE src/native/include)
 
 # Threads (ADR-0009 D5). On Windows, MSVC's own OpenMP 2.0 runtime (vcomp140.dll): the kernels'
