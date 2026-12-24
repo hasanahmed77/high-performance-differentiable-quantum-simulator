@@ -45,6 +45,7 @@ from ketjet import measurements
 from ketjet.backends.base import Backend
 from ketjet.backends.numpy_backend import NumPyBackend
 from ketjet.circuit import Circuit
+from ketjet.fusion import fuse_slots
 from ketjet.measurements import Seed
 from ketjet.observables import Observable, Sum
 from ketjet.operations import Operation, Parameter
@@ -248,6 +249,7 @@ class GradientOptions(TypedDict, total=False):
     shots: int | None
     seed: Seed
     step: float | None
+    fusion: int | None
 
 
 def _check_options(method: str, measurement: str, shots: int | None) -> None:
@@ -281,6 +283,7 @@ def jacobian(  # noqa: PLR0913  # keyword-only options, as in Circuit.expval
     shots: int | None = None,
     seed: Seed = None,
     step: float | None = None,
+    fusion: int | None = None,
 ) -> Jacobian:
     r"""Return :math:`J_{mp} = \partial \langle O_m \rangle / \partial \theta_p`.
 
@@ -306,6 +309,11 @@ def jacobian(  # noqa: PLR0913  # keyword-only options, as in Circuit.expval
         given ``seed`` (``"parameter-shift"`` only). ``None`` (default) is exact.
     step
         Finite-difference step (default: ``1e-7`` for complex128, ``1e-3`` for complex64).
+    fusion
+        Fuse the circuit into blocks of at most this many wires first (ADR-0010), or ``None``
+        (default) to leave it as it is. It works with every method and backend and doesn't change
+        the order of the gradient. A backend with a ``fusion`` of its own regroups the gates by
+        its own setting.
 
     Returns
     -------
@@ -332,6 +340,9 @@ def jacobian(  # noqa: PLR0913  # keyword-only options, as in Circuit.expval
     _check_options(method, measurement, shots)
     observables = list(observables)
     problem = _prepare(circuit, values)
+    if fusion is not None:
+        operations, slots = fuse_slots(problem.operations, problem.slots, fusion)
+        problem = dataclasses.replace(problem, operations=tuple(operations), slots=tuple(slots))
     engine: Backend[Any] = backend if backend is not None else NumPyBackend()
     if method == "adjoint":
         slot_jacobian = engine.adjoint_jacobian(

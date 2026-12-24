@@ -57,6 +57,8 @@ STYLE: Final[dict[str, tuple[str, str, str]]] = {
     "ketjet-native-1t": ("#6d6d6d", "h", "-"),
     "ketjet-jax": ("#eb6834", "s", "-"),
     "ketjet-jax-adjoint": ("#1baf7a", "D", "-"),
+    "ketjet-native-fused": ("#00838f", "p", "-"),
+    "ketjet-jax-fused": ("#8d4a00", "<", "-"),
     "pennylane-default": ("#eda100", "v", "--"),
     "pennylane-lightning": ("#e87ba4", "^", "--"),
     "qiskit-aer": ("#008300", "P", "--"),

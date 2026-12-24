@@ -76,6 +76,7 @@ def test_case_selection() -> None:
     assert gpu_runners == {
         "ketjet-jax",
         "ketjet-jax-adjoint",
+        "ketjet-jax-fused",
         "pennylane-lightning-gpu",
         "qiskit-aer-gpu",
     }

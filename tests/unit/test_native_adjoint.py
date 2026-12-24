@@ -73,7 +73,8 @@ def test_it_matches_central_finite_differences() -> None:
     np.testing.assert_allclose(actual[0], expected, atol=1e-7)
 
 
-def test_the_gradient_is_the_same_bit_for_bit_on_any_number_of_threads() -> None:
+@pytest.mark.parametrize("fusion", [None, 2])
+def test_the_gradient_is_the_same_bit_for_bit_on_any_number_of_threads(fusion: Any) -> None:
     # ADR-0009 D5: 15 qubits is above the threading threshold, so the kernels and the inner
     # products' chunks are split across threads.
     rng = np.random.default_rng(707)
@@ -93,7 +94,9 @@ def test_the_gradient_is_the_same_bit_for_bit_on_any_number_of_threads() -> None
         for count in (1, 2, 6):
             ketjet.set_num_threads(count)
             results.append(
-                NativeBackend().adjoint_jacobian(n_wires, circuit, observables, trainable)
+                NativeBackend(fusion=fusion).adjoint_jacobian(
+                    n_wires, circuit, observables, trainable
+                )
             )
     finally:
         ketjet.set_num_threads(before)
@@ -130,14 +133,14 @@ def test_the_gradient_api_uses_it() -> None:
     np.testing.assert_allclose(result, [-np.sin(0.5)], atol=1e-12)
 
 
-def _peak_states(n_wires: int, depth: int) -> float:
+def _peak_states(n_wires: int, depth: int, fusion: int | None) -> float:
     circuit: list[Operation] = []
     for d in range(depth):
         w = d % n_wires
         circuit += [ops.RX(0.1 * d, w), ops.CNOT(w, (w + 1) % n_wires)]
     layers = np.linspace(0, depth - 1, 20).astype(int)
     trainable = [(2 * int(d), 0) for d in layers]
-    backend = NativeBackend()
+    backend = NativeBackend(fusion=fusion)
     backend.adjoint_jacobian(n_wires, circuit, [Z(0)], trainable)  # pay one-time costs first
     tracemalloc.start()
     try:
@@ -148,10 +151,14 @@ def _peak_states(n_wires: int, depth: int) -> float:
     return peak / state_nbytes(n_wires)
 
 
-def test_memory_is_independent_of_depth() -> None:
-    """ψ, one λ and the scratch μ, plus the observable's temporaries: a few states at any depth."""
-    shallow = _peak_states(14, 20)
-    deep = _peak_states(14, 500)
+@pytest.mark.parametrize("fusion", [None, 2])
+def test_memory_is_independent_of_depth(fusion: Any) -> None:
+    """ψ and one λ, plus the observable's temporaries: a few states at any depth."""
+    # Fusing lists the circuit's gates again as blocks, about 100 bytes a gate. At 16 qubits that
+    # is small next to a state (1 MiB), so the bound below still measures states.
+    n_wires = 14 if fusion is None else 16
+    shallow = _peak_states(n_wires, 20, fusion)
+    deep = _peak_states(n_wires, 500, fusion)
     assert shallow <= 6
     assert deep <= 6
     assert abs(deep - shallow) <= 0.25
@@ -165,3 +172,21 @@ def test_the_compiled_inner_product_checks_its_arguments() -> None:
         _native.inner_re(a, np.ones(4, np.complex64))
     b = np.array([1j, 2, -1, 0.5j], np.complex128)
     assert _native.inner_re(a, b) == np.vdot(a, b).real
+
+
+def test_the_compiled_transition_matrix_checks_its_arguments() -> None:
+    a, out1, out2 = np.ones(4, np.complex128), np.empty((2, 2), complex), np.empty((4, 4), complex)
+    with pytest.raises(ValueError, match="different lengths"):
+        _native.transition_1q(np.ones(8, np.complex128), a, 0, False, out1)
+    with pytest.raises(ValueError, match="power of two"):
+        _native.transition_1q(np.ones(3, np.complex128), np.ones(3, np.complex128), 0, False, out1)
+    with pytest.raises(ValueError, match="output has the wrong shape"):
+        _native.transition_2q(a, a, 0, 1, False, out1)
+    with pytest.raises(ValueError, match="wire out of range"):
+        _native.transition_1q(a, a, 2, False, out1)
+    with pytest.raises(ValueError, match="wire out of range"):
+        _native.transition_2q(a, a, 0, 2, False, out2)
+    with pytest.raises(ValueError, match="two different wires"):
+        _native.transition_2q(a, a, 1, 1, False, out2)
+    with pytest.raises(TypeError):  # no silent conversion (ADR-0009 D3)
+        _native.transition_1q(a, np.ones(4, np.complex64), 0, False, out1)

@@ -233,4 +233,81 @@ double inner_re(const std::complex<T>* a, const std::complex<T>* b, std::uint64_
     return total;
 }
 
+// The transition matrix of a gate's wires: out[r * Dim + c] = sum over the other wires of
+// conj(bra[r]) * ket[c], where r and c are the values of the gate's wires. Then
+// <bra| D |ket> = sum of D[r][c] * out[r][c] for any matrix D on those wires, so one pass over the
+// state serves every parameter of a gate or a fused block (ADR-0010 D5).
+//
+// Dim is 2 (wire0 only) or 4 (wire0 is the most significant bit). With `diagonal`, only the
+// entries r == c are computed and the rest are 0. Sums are kept in double and added up in fixed
+// chunks in a fixed order, like inner_re's, so the result doesn't depend on the thread count.
+template <unsigned Dim, typename T>
+void transition(const std::complex<T>* bra, const std::complex<T>* ket, unsigned n_wires,
+                unsigned wire0, unsigned wire1, bool diagonal, std::complex<double>* out) {
+    static_assert(Dim == 2 || Dim == 4);
+    constexpr unsigned entries = Dim * Dim;
+    constexpr std::uint64_t chunk = reduction_chunk / Dim;
+    const unsigned bit0 = n_wires - 1 - wire0;
+    const unsigned bit1 = Dim == 4 ? n_wires - 1 - wire1 : bit0;
+    const unsigned lo = bit0 < bit1 ? bit0 : bit1;
+    const unsigned hi = bit0 < bit1 ? bit1 : bit0;
+    const std::uint64_t mask0 = std::uint64_t{1} << bit0;
+    const std::uint64_t mask1 = std::uint64_t{1} << bit1;
+    const std::uint64_t size = std::uint64_t{1} << n_wires;
+    const std::uint64_t groups = size / Dim;
+    const std::uint64_t chunks = (groups + chunk - 1) / chunk;
+    std::vector<double> partial(chunks * 2 * entries);
+    const auto n_chunks = static_cast<std::int64_t>(chunks);
+#pragma omp parallel for schedule(static) if (size >= parallel_threshold)
+    for (std::int64_t c = 0; c < n_chunks; ++c) {
+        const std::uint64_t begin = static_cast<std::uint64_t>(c) * chunk;
+        const std::uint64_t end = begin + chunk < groups ? begin + chunk : groups;
+        double re[entries] = {};
+        double im[entries] = {};
+        for (std::uint64_t k = begin; k < end; ++k) {
+            std::uint64_t idx[Dim];
+            if constexpr (Dim == 2) {
+                idx[0] = insert_zero_bit(k, bit0);
+                idx[1] = idx[0] | mask0;
+            } else {
+                idx[0] = insert_zero_bit(insert_zero_bit(k, lo), hi);
+                idx[1] = idx[0] | mask1;
+                idx[2] = idx[0] | mask0;
+                idx[3] = idx[0] | mask0 | mask1;
+            }
+            double kr[Dim], ki[Dim];
+            for (unsigned j = 0; j < Dim; ++j) {
+                kr[j] = static_cast<double>(ket[idx[j]].real());
+                ki[j] = static_cast<double>(ket[idx[j]].imag());
+            }
+            for (unsigned r = 0; r < Dim; ++r) {
+                const auto br = static_cast<double>(bra[idx[r]].real());
+                const auto bi = static_cast<double>(bra[idx[r]].imag());
+                if (diagonal) {
+                    re[r * Dim + r] += br * kr[r] + bi * ki[r];
+                    im[r * Dim + r] += br * ki[r] - bi * kr[r];
+                    continue;
+                }
+                for (unsigned j = 0; j < Dim; ++j) {
+                    re[r * Dim + j] += br * kr[j] + bi * ki[j];
+                    im[r * Dim + j] += br * ki[j] - bi * kr[j];
+                }
+            }
+        }
+        double* const mine = partial.data() + static_cast<std::uint64_t>(c) * 2 * entries;
+        for (unsigned e = 0; e < entries; ++e) {
+            mine[2 * e] = re[e];
+            mine[2 * e + 1] = im[e];
+        }
+    }
+    for (unsigned e = 0; e < entries; ++e) {
+        double re = 0, im = 0;
+        for (std::uint64_t c = 0; c < chunks; ++c) {
+            re += partial[c * 2 * entries + 2 * e];
+            im += partial[c * 2 * entries + 2 * e + 1];
+        }
+        out[e] = {re, im};
+    }
+}
+
 }  // namespace ketjet

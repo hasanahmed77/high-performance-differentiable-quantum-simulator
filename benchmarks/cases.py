@@ -14,6 +14,9 @@ oracle in complex128 (ADR-0008 D1). Runners:
     with backprop. Synchronized with ``block_until_ready``.
 ``ketjet-jax-adjoint``
     As ``ketjet-jax``, with ``diff_method="adjoint"``; gradient benchmarks only.
+``ketjet-native-fused``, ``ketjet-jax-fused``
+    As ``ketjet-native`` and ``ketjet-jax``, with gates fused into blocks of up to 2 wires
+    (``fusion=2``, ADR-0010).
 
 The other simulators' runners (QS-1103) are in :mod:`benchmarks.libraries`. Each runs on the CPU
 or the GPU, in the precisions its library has.
@@ -45,12 +48,16 @@ KETJET_RUNNERS: Final = (
     "ketjet-native-1t",
     "ketjet-jax",
     "ketjet-jax-adjoint",
+    "ketjet-native-fused",
+    "ketjet-jax-fused",
 )
+FUSED: Final = {"ketjet-native-fused": 2, "ketjet-jax-fused": 2}
+"""The largest block, in wires, of each runner that fuses gates."""
 _DEFAULT_THREADS: Final = ketjet.native_info()["num_threads"]
-NATIVE_THREADS: Final = {"ketjet-native": None, "ketjet-native-1t": 1}
+NATIVE_THREADS: Final = {"ketjet-native": None, "ketjet-native-1t": 1, "ketjet-native-fused": None}
 """Each native runner's thread count; ``None`` is one per core (OpenMP's default)."""
 RUNNERS: Final = (*KETJET_RUNNERS, *LIBRARY_RUNNERS)
-JAX_RUNNERS: Final = frozenset({"ketjet-jax", "ketjet-jax-adjoint"})
+JAX_RUNNERS: Final = frozenset({"ketjet-jax", "ketjet-jax-adjoint", "ketjet-jax-fused"})
 DEVICES: Final = ("cpu", "gpu")
 PRECISIONS: Final = ("complex128", "complex64")
 
@@ -210,7 +217,7 @@ def _native(case: Case, spec: Spec, info: dict[str, Any]) -> Callable[[], Any]:
     threads = NATIVE_THREADS[case.runner]
     ketjet.set_num_threads(threads if threads is not None else _DEFAULT_THREADS)
     info["native"] = ketjet.native_info()
-    return _numpy(case, spec, NativeBackend())
+    return _numpy(case, spec, NativeBackend(fusion=FUSED.get(case.runner)))
 
 
 def _jax(case: Case, spec: Spec, info: dict[str, Any]) -> Callable[[], Any]:
@@ -228,16 +235,21 @@ def _jax(case: Case, spec: Spec, info: dict[str, Any]) -> Callable[[], Any]:
         raise RuntimeError(f"{case.id} needs JAX on the {case.device}, but JAX runs on {backend}.")
     info.update(jax_backend=backend, jax_device=str(jax.devices()[0]), jax_x64=x64)
     real = np.float64 if case.precision == "complex128" else np.float32
+    fusion = FUSED.get(case.runner)
     if case.benchmark not in GRADIENT_BENCHMARKS:
         bound = spec.bound()
-        run = jax_backend.compile_circuit(bound, dtype=case.precision)
+        run = jax_backend.compile_circuit(bound, dtype=case.precision, fusion=fusion)
         x = jnp.asarray(jax_backend.parameter_values(bound), dtype=real)
         return lambda: run(x).block_until_ready()
     assert spec.observable is not None
     adjoint = case.runner == "ketjet-jax-adjoint"
     method: jax_backend.DiffMethod = "adjoint" if adjoint else "backprop"
     f = jax_backend.expval_fn(
-        spec.circuit, [spec.observable], dtype=case.precision, diff_method=method
+        spec.circuit,
+        [spec.observable],
+        dtype=case.precision,
+        diff_method=method,
+        fusion=fusion,
     )
     weights = jnp.asarray(spec.values, dtype=real)
     if case.benchmark == "vqe-grad":
