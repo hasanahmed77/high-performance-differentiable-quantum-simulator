@@ -44,8 +44,8 @@ QS-710 and QS-1110 as well.
   - The `Block` operation (ADR-0010 D2) and greedy grouping with largest block `k` (D3).
   - Every backend applies blocks, and `fusion=k` turns fusion on (D6).
   - The grouping is cached per circuit structure, so a training loop fuses once.
-- **QS-804:** a block's kind (diagonal, permutation or dense) comes from its gates. A diagonal or permutation gate
-  never widens a dense block (D4).
+- **QS-804:** a block's kind (diagonal, permutation or dense) comes from its gates. Gates merge only
+  where the merged pass is estimated to be cheaper (D4, amended with the PO's approval on 2026-12-22).
 - **QS-805:** the adjoint method walks blocks and differentiates them by the product rule (D5). Parameter-shift and
   JAX backprop need no change, and tests show it.
 - **QS-705:**
