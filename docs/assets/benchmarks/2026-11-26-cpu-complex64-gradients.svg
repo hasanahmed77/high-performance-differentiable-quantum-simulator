@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="417.6pt" height="234pt" viewBox="0 0 417.6 234" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="417.6pt" height="252pt" viewBox="0 0 417.6 252" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -20,8 +20,8 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 234 
-L 417.6 234 
+   <path d="M 0 252 
+L 417.6 252 
 L 417.6 0 
 L 0 0 
 z
@@ -1081,56 +1081,56 @@ L 407.88 166.479297
    </g>
   </g>
   <g id="text_25">
-   <text style="font-size: 11px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="4.176" y="13.038281" transform="rotate(-0 4.176 13.038281)">Gradient time by method (2026-11-26-cpu-complex64)</text>
+   <text style="font-size: 11px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="4.176" y="13.398281" transform="rotate(-0 4.176 13.398281)">Gradient time by method (2026-11-26-cpu-complex64)</text>
   </g>
   <g id="legend_1">
    <g id="line2d_115">
-    <path d="M -1 220.587891 
-L 6.157969 220.587891 
-L 15.157969 220.587891 
+    <path d="M 39.814453 225.087187 
+L 48.814453 225.087187 
+L 57.814453 225.087187 
 " style="fill: none; stroke: #2a78d6; stroke-width: 1.5; stroke-linecap: square"/>
     <g>
-     <use xlink:href="#mab8f2b9393" x="6.157969" y="220.587891" style="fill: #2a78d6; stroke: #2a78d6"/>
+     <use xlink:href="#mab8f2b9393" x="48.814453" y="225.087187" style="fill: #2a78d6; stroke: #2a78d6"/>
     </g>
    </g>
    <g id="text_26">
-    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="22.357969" y="223.737891" transform="rotate(-0 22.357969 223.737891)">ketjet-numpy</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="65.014453" y="228.237188" transform="rotate(-0 65.014453 228.237188)">ketjet-numpy</text>
    </g>
    <g id="line2d_116">
-    <path d="M 100.342969 220.587891 
-L 109.342969 220.587891 
-L 118.342969 220.587891 
+    <path d="M 39.814453 238.587891 
+L 48.814453 238.587891 
+L 57.814453 238.587891 
 " style="fill: none; stroke: #eb6834; stroke-width: 1.5; stroke-linecap: square"/>
     <g>
-     <use xlink:href="#mb53d71321f" x="109.342969" y="220.587891" style="fill: #eb6834; stroke: #eb6834; stroke-linejoin: miter"/>
+     <use xlink:href="#mb53d71321f" x="48.814453" y="238.587891" style="fill: #eb6834; stroke: #eb6834; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_27">
-    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="125.542969" y="223.737891" transform="rotate(-0 125.542969 223.737891)">ketjet-jax</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="65.014453" y="241.737891" transform="rotate(-0 65.014453 241.737891)">ketjet-jax</text>
    </g>
    <g id="line2d_117">
-    <path d="M 185.655937 220.587891 
-L 194.655937 220.587891 
-L 203.655937 220.587891 
+    <path d="M 142.999453 225.087187 
+L 151.999453 225.087187 
+L 160.999453 225.087187 
 " style="fill: none; stroke: #1baf7a; stroke-width: 1.5; stroke-linecap: square"/>
     <g>
-     <use xlink:href="#m40deac9ae4" x="194.655937" y="220.587891" style="fill: #1baf7a; stroke: #1baf7a; stroke-linejoin: miter"/>
+     <use xlink:href="#m40deac9ae4" x="151.999453" y="225.087187" style="fill: #1baf7a; stroke: #1baf7a; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_28">
-    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="210.855937" y="223.737891" transform="rotate(-0 210.855937 223.737891)">ketjet-jax-adjoint</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="168.199453" y="228.237188" transform="rotate(-0 168.199453 228.237188)">ketjet-jax-adjoint</text>
    </g>
    <g id="line2d_118">
-    <path d="M 305.184375 220.587891 
-L 314.184375 220.587891 
-L 323.184375 220.587891 
+    <path d="M 262.527891 225.087187 
+L 271.527891 225.087187 
+L 280.527891 225.087187 
 " style="fill: none; stroke-dasharray: 5.55,2.4; stroke-dashoffset: 0; stroke: #e87ba4; stroke-width: 1.5"/>
     <g>
-     <use xlink:href="#m54c562b782" x="314.184375" y="220.587891" style="fill: #e87ba4; stroke: #e87ba4; stroke-linejoin: miter"/>
+     <use xlink:href="#m54c562b782" x="271.527891" y="225.087187" style="fill: #e87ba4; stroke: #e87ba4; stroke-linejoin: miter"/>
     </g>
    </g>
    <g id="text_29">
-    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="330.384375" y="223.737891" transform="rotate(-0 330.384375 223.737891)">pennylane-lightning</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start; fill: #0b0b0b" x="287.727891" y="228.237188" transform="rotate(-0 287.727891 228.237188)">pennylane-lightning</text>
    </g>
   </g>
  </g>
