@@ -225,6 +225,92 @@ What they show:
 - **Noise:** the median spread between the three processes was 1.8% on the CPU and 1.4% on the GPU. Nine CPU
   cases spread by more than 5%, all of them JAX cases, with the largest 21% (`vqe-grad`, adjoint, 16 qubits).
 
+## Gate fusion (2026-12-24, CPU)
+
+Sprint 10's demo: gate fusion on and off, on the native and JAX backends, against the same simulators as before.
+The `-fused` runners use `fusion=2`; fusion is off by default. The machine, image and library versions are as in the
+2026-11-26 run below, at commit `1df4926`, all in complex128, under the "High performance" power plan with nothing else
+running. The 169-minute run's readings are 4,340 and 4,318 MHz, with 4% and 14% load. The full numbers are in
+`benchmarks/results/2026-12-24-cpu-complex128.json`.
+
+**Two reruns.** Something on the host disturbed `gate-h` and `gate-rz` in the first run: Qulacs' three processes
+spread by 112% at 20 qubits, and `default.qubit` took 1.5 times its Sprint 9 time. Both benchmarks were
+rerun for every runner the next day. That rerun had one disturbed case of its own, plain native on `gate-h` at 20
+qubits: 675 ms, against 265 ms in the first run. So `gate-h` at 16 and 20 qubits was run once more for every runner, with
+`vqe-grad` at 4 and 12 qubits, where `lightning.qubit`'s processes had disagreed by more than 25%. Each rerun's cases
+replace the earlier ones, whichever was faster, and the file's `reruns` entry records why. No published case's
+processes disagree by more than 25%.
+
+| Benchmark | Qubits | Native, no fusion, ms | Native, fused, ms | `default.qubit` | `lightning.qubit` | Qiskit Aer | Qulacs |
+|---|---|---|---|---|---|---|---|
+| `gate-h` | 20 | 266 | 29.3 | 1,501: fused **51x faster** | 241: fused **8.2x faster** | 20: fused 1.5x slower | 236: fused **8.0x faster** |
+| `gate-rz` | 20 | 263 | 29.9 | 1,584: fused **53x faster** | 242: fused **8.1x faster** | 101: fused **3.4x faster** | 225: fused **7.5x faster** |
+| `gate-cnot` | 20 | 135 | 117 | 564: fused **4.8x faster** | 103: fused 1.1x slower | 72: fused 1.6x slower | 86: fused 1.4x slower |
+| `qft` | 20 | 148 | 147 | 1,937: fused **13x faster** | 186: fused **1.3x faster** | 146: no clear difference | 203: fused **1.4x faster** |
+| `random` | 20 | 286 | 133 | 1,716: fused **13x faster** | 242: fused **1.8x faster** | 120: no clear difference | 227: fused **1.7x faster** |
+| `vqe-grad` | 20 | 1,945 | 1,301 | 8,552: fused **6.6x faster** | 1,863: fused **1.4x faster** | no gradients | 1,866: fused **1.4x faster** |
+| `qml-batch` | 16 | 822 | 686 | 5,048: fused **7.4x faster** | 364: fused 1.9x slower | no gradients | 471: fused 1.5x slower |
+
+![Each library's time over ketjet's, 2026-12-24, CPU, complex128](assets/benchmarks/2026-12-24-cpu-complex128-speedup.svg)
+
+![Steady-state time against qubits, 2026-12-24, CPU, complex128](assets/benchmarks/2026-12-24-cpu-complex128-time.svg)
+
+![Gradient time by method, 2026-12-24, CPU, complex128](assets/benchmarks/2026-12-24-cpu-complex128-gradients.svg)
+
+![First call over steady state, 2026-12-24, CPU, complex128](assets/benchmarks/2026-12-24-cpu-complex128-first-call.svg)
+
+**What fusion gains, by size.** The time without fusion over the time with it, on the native backend with 6 threads;
+below 1, fusion is slower:
+
+| Benchmark | 4 qubits | 8 | 12 | 16 | 20 |
+|---|---|---|---|---|---|
+| `gate-h` | 0.69 | 0.81 | 2.27 | 4.10 | 9.05 |
+| `gate-rz` | 1.63 | 1.69 | 2.35 | 2.69 | 8.79 |
+| `gate-cnot` | 0.75 | 0.86 | 0.98 | 1.04 | 1.16 |
+| `qft` | 0.76 | 0.86 | 0.92 | 0.99 | 1.00 |
+| `random` | 0.96 | 0.89 | 1.25 | 1.41 | 2.16 |
+| `vqe-grad` | 0.91 | 0.85 | 1.05 | 1.16 | 1.50 |
+| `qml-batch` | 0.82 | 0.78 | 1.01 | 1.20 | |
+
+**Goal G3** asks for ketjet to be faster than `default.qubit` on every suite benchmark at 20 qubits or more, and
+within 1.5 times of `lightning.qubit`. Native with fusion, over `lightning.qubit`:
+
+| Benchmark | Over `lightning.qubit` | G3 |
+|---|---|---|
+| `gate-h` | 0.12 | met: ketjet is faster |
+| `gate-rz` | 0.12 | met: ketjet is faster |
+| `gate-cnot` | 1.13 | met, but still slower |
+| `qft` | 0.79 | met: ketjet is faster |
+| `random` | 0.55 | met: ketjet is faster |
+| `vqe-grad` | 0.70 | met: ketjet is faster |
+| `qml-batch` (16 qubits) | 1.88 | **not met** |
+
+What it shows:
+
+- **At 20 qubits, native with fusion beats `lightning.qubit` on five of six benchmarks.** Without fusion, in Sprint 9, it
+  beat it on one, the QFT. The exception is CNOT layers, where it's 1.1 times slower.
+- **The batched QML gradient still misses G3,** at 1.9 times slower than `lightning.qubit` (2.4 in Sprint 9). Native still
+  runs a batch one circuit after another. Native batching is QS-710, in Sprint 11.
+- **The VQE gradient went from 1.3 times slower than `lightning.qubit` to 1.4 times faster, but only at 20 qubits.** At 16
+  qubits `lightning.qubit` is still 1.6 times faster, and Qulacs 2.3 times.
+- **Part of that gain needs no fusion.** QS-805's gradient makes fewer passes over the state, so `vqe-grad` without fusion
+  went from 2,631 to 1,945 ms.
+- **Aer still leads on two gate layers:** 1.5 times on `gate-h` and 1.6 times on `gate-cnot`, against 12.9 and 1.7 in
+  Sprint 9. On `random` its lead went from 2.6 times to 1.1, just inside "no clear difference". Fused native is 3.4 times faster than Aer on `gate-rz`.
+- **Fusion gains least where the gates are already cheap.** A CNOT and a controlled phase touch only part of the state, so
+  the cost rule (ADR-0010 D4) merges few of them: 1.16 times on `gate-cnot`, and nothing on the QFT.
+- **On small circuits, fusion makes native slower,** by up to 1.5 times at 4 and 8 qubits. Building the blocks' matrices
+  takes longer than the passes they save. That's why it's off by default. Choosing it per size is QS-806.
+- **Below about 12 qubits, use JAX or Qulacs.** Native's Python cost per gate dominates there. Compiled JAX runs the 4-qubit
+  VQE gradient in 0.12 ms, against native's 3.0.
+- **JAX gains too:** 9.7 times on `gate-h`, 2.2 on `random`, 1.5 on `vqe-grad` and 2.2 on `qml-batch`, at the largest sizes.
+  It gains nothing on the QFT.
+- **Native is sensitive to other work on the machine.** It splits each gate evenly over the cores and waits for the slowest,
+  so one busy core slows every gate. In the disturbed case above that made it 2.5 times slower, while the single-threaded
+  runner didn't change.
+- **Noise:** for the 126 cases over 20 ms, the median spread between the three processes was 1.8%, and 21 spread by more
+  than 5%. The largest was 22%, `default.qubit`'s VQE gradient at 16 qubits.
+
 ## The native backend against the other simulators (2026-12-15, CPU)
 
 Sprint 9's demo: ketjet 0.3.0, with QS-706's specialized kernels and QS-707's adjoint gradients in C++, against

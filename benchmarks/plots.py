@@ -133,14 +133,19 @@ def _legend(fig: Any, axes: Sequence[Any]) -> None:
             handles.setdefault(label, handle)
     labels = [r for r in RUNNER_ORDER if r in handles]
     columns = min(len(labels), 2 * sum(ax.get_visible() for ax in fig.axes[:4]))
-    fig.legend(
-        [handles[r] for r in labels],
-        labels,
-        loc="lower center",
-        ncol=columns,
-        labelcolor=TEXT,
-        bbox_to_anchor=(0.5, 0.0),
-    )
+    while True:
+        legend = fig.legend(
+            [handles[r] for r in labels],
+            labels,
+            loc="lower center",
+            ncol=columns,
+            labelcolor=TEXT,
+            bbox_to_anchor=(0.5, 0.0),
+        )
+        if columns == 1 or legend.get_window_extent().width <= fig.bbox.width:
+            break
+        legend.remove()  # too wide for the figure: use fewer columns and another row
+        columns -= 1
     rows = -(-len(labels) // columns)
     width, height = fig.get_size_inches()
     fig.set_size_inches(width, height + 0.25 * rows)
