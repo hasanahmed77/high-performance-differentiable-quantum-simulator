@@ -64,6 +64,7 @@ nav:
       - "Sprint 08: Native core I": sprints/sprint-08.md
       - "Sprint 09: Native core II and v0.3.0": sprints/sprint-09.md
       - "Sprint 10: Gate fusion": sprints/sprint-10.md
+      - "Sprint 11: Tuning and v0.4.0": sprints/sprint-11.md
   - Development:
       - "Development": development.md
       - "GPU workstation": dev/gpu-workstation.md
