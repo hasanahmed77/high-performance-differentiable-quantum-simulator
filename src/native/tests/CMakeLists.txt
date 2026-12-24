@@ -12,7 +12,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KETJET_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC, Clang)" OFF)
 
-add_executable(native_tests main.cpp test_kernels.cpp test_build_info.cpp)
+add_executable(native_tests main.cpp test_kernels.cpp test_simd.cpp test_build_info.cpp
+               ../simd/dispatch.cpp ../simd/avx2.cpp ../simd/neon.cpp)
 target_include_directories(native_tests PRIVATE ../include ../third_party)
 
 # The kernels' threaded loops run under the sanitizers too, where OpenMP is available (QS-704).

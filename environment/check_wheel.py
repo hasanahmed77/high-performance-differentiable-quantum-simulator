@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     info = ketjet.native_info()
     print(f"ketjet {ketjet.__version__} on Python {sys.version.split()[0]}")
     print(f"compiled core: {module.name}, {info['compiler']}, C++ {info['cxx_standard']}")
-    print(f"OpenMP: {info['openmp']}, {info['num_threads']} thread(s)")
+    print(f"OpenMP: {info['openmp']}, {info['num_threads']} thread(s), SIMD: {info['simd']}")
     if "site-packages" not in module.parts:
         failures.append(f"ketjet._native was imported from {module.parent}, not site-packages")
     if not info["openmp"] and not args.allow_no_openmp:

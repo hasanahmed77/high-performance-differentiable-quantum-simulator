@@ -14,6 +14,7 @@
 
 #include "ketjet/build_info.hpp"
 #include "ketjet/kernels.hpp"
+#include "ketjet/simd.hpp"
 
 namespace nb = nanobind;
 
@@ -218,6 +219,9 @@ NB_MODULE(_native, m) {
           "The number of threads a large kernel uses; 1 without OpenMP.");
     m.def("set_num_threads", &set_num_threads, nb::arg("n"),
           "Set the number of threads; ignored without OpenMP.");
+    m.def("simd", &ketjet::simd::name, "The SIMD kernels in use: 'avx2', 'neon' or 'none'.");
+    m.def("set_simd", &ketjet::simd::enable, nb::arg("on"),
+          "Turn the SIMD kernels on, where the processor has them, or off.");
     bind_kernels<float>(m);
     bind_kernels<double>(m);
 }

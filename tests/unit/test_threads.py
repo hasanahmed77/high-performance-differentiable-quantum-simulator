@@ -1,4 +1,4 @@
-"""Threads for the native kernels: configurable, and never changing a result (QS-704)."""
+"""Threads and SIMD for the native kernels: configurable, and correct either way (QS-704, 705)."""
 
 import os
 import subprocess
@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 
 import ketjet
-from ketjet import threads
+from ketjet import _native, threads
 from ketjet.backends import NativeBackend
+from ketjet.observables import Z
 from tests.random_circuits import random_circuit
 
 
@@ -52,6 +53,7 @@ def test_native_info_reports_the_build() -> None:
     assert info["compiler"].split()[0] in {"GCC", "Clang", "MSVC"}
     assert isinstance(info["openmp"], bool)
     assert info["num_threads"] >= 1
+    assert info["simd"] in {"avx2", "neon", "none"}
 
 
 def _import_with(value: str) -> subprocess.CompletedProcess[str]:
@@ -101,3 +103,47 @@ def test_reading_a_bad_environment_value_is_an_error(
     monkeypatch.setenv("KETJET_NUM_THREADS", value)
     with pytest.raises(ValueError, match="KETJET_NUM_THREADS must be a whole number"):
         threads._from_environment()
+
+
+# --------------------------------------------------------------------------- SIMD
+
+
+@pytest.fixture
+def simd_restored() -> Iterator[None]:
+    before = _native.simd()
+    yield
+    _native.set_simd(before != "none")
+
+
+@pytest.mark.usefixtures("simd_restored")
+def test_the_environment_variable_turns_simd_off_and_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    _native.set_simd(True)
+    best = _native.simd()
+    for value, expected in (("0", "none"), ("", "none"), ("1", best)):
+        monkeypatch.setenv("KETJET_SIMD", value)
+        threads._simd_from_environment()
+        assert ketjet.native_info()["simd"] == expected
+
+
+def test_a_bad_simd_value_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KETJET_SIMD", "avx512")
+    with pytest.raises(ValueError, match="KETJET_SIMD must be 0 or 1"):
+        threads._simd_from_environment()
+
+
+@pytest.mark.usefixtures("simd_restored")
+@pytest.mark.parametrize("fusion", [None, 2])
+@pytest.mark.parametrize("seed", range(5))
+def test_states_and_gradients_agree_with_simd_on_and_off(seed: int, fusion: int | None) -> None:
+    rng = np.random.default_rng(seed)
+    n_wires = int(rng.integers(3, 8))
+    ops = random_circuit(n_wires, 40, rng)
+    trainable = [(i, 0) for i, op in enumerate(ops) if op.params]
+    backend = NativeBackend(fusion=fusion)
+    results = []
+    for on in (False, True):
+        _native.set_simd(on)
+        state = backend.apply_operations(backend.zero_state(n_wires), ops)
+        results.append((state, backend.adjoint_jacobian(n_wires, ops, [Z(0)], trainable)))
+    np.testing.assert_allclose(results[0][0], results[1][0], atol=1e-13)
+    np.testing.assert_allclose(results[0][1], results[1][1], atol=1e-12)

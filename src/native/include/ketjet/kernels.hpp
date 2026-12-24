@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "ketjet/simd.hpp"
+
 namespace ketjet {
 
 // Below this many amplitudes a kernel runs on one thread: starting threads costs more than it
@@ -34,12 +36,44 @@ constexpr std::uint64_t insert_zero_bit(std::uint64_t k, unsigned bit) {
     return ((k >> bit) << (bit + 1)) | low;
 }
 
+// Run f(begin, end) over [0, groups) in fixed ranges, threaded if the state is large. The SIMD
+// kernels (simd.hpp) work on a range at a time; groups must be a power of two.
+template <typename F>
+void for_ranges(std::uint64_t groups, bool parallel, F f) {
+    constexpr std::uint64_t range = 128;
+    static_assert(range % simd::min_groups == 0);
+    const std::uint64_t step = groups < range ? groups : range;
+    const auto n_ranges = static_cast<std::int64_t>(groups / step);
+#pragma omp parallel for schedule(static) if (parallel)
+    for (std::int64_t r = 0; r < n_ranges; ++r) {
+        const std::uint64_t begin = static_cast<std::uint64_t>(r) * step;
+        f(begin, begin + step);
+    }
+}
+
+// A complex array as its real numbers, which the standard allows: re, im, re, im, ...
+template <typename T>
+T* reals(std::complex<T>* p) {
+    return reinterpret_cast<T*>(p);
+}
+template <typename T>
+const T* reals(const std::complex<T>* p) {
+    return reinterpret_cast<const T*>(p);
+}
+
 // Apply the row-major 2x2 matrix m to wire `wire` of an n_wires state.
 template <typename T>
 void apply_1q(std::complex<T>* psi, unsigned n_wires, unsigned wire, const std::complex<T>* m) {
     const unsigned bit = n_wires - 1 - wire;
     const std::uint64_t mask = std::uint64_t{1} << bit;
     const std::uint64_t pairs = std::uint64_t{1} << (n_wires - 1);
+    if (const auto* v = simd::active<T>(); v && pairs >= simd::min_groups) {
+        const simd::Place at{bit, bit, {0, mask, 0, 0}};
+        for_ranges(pairs, 2 * pairs >= parallel_threshold, [&](std::uint64_t b, std::uint64_t e) {
+            v->dense_1q(reals(psi), b, e, at, reals(m));
+        });
+        return;
+    }
     const std::complex<T> m00 = m[0], m01 = m[1], m10 = m[2], m11 = m[3];
     const auto n_pairs = static_cast<std::int64_t>(pairs);
 #pragma omp parallel for schedule(static) if (2 * pairs >= parallel_threshold)
@@ -65,6 +99,13 @@ void apply_2q(std::complex<T>* psi, unsigned n_wires, unsigned wire0, unsigned w
     const std::uint64_t mask0 = std::uint64_t{1} << bit0;
     const std::uint64_t mask1 = std::uint64_t{1} << bit1;
     const std::uint64_t quads = std::uint64_t{1} << (n_wires - 2);
+    if (const auto* v = simd::active<T>(); v && quads >= simd::min_groups) {
+        const simd::Place at{lo, hi, {0, mask1, mask0, mask0 | mask1}};
+        for_ranges(quads, 4 * quads >= parallel_threshold, [&](std::uint64_t b, std::uint64_t e) {
+            v->dense_2q(reals(psi), b, e, at, reals(m));
+        });
+        return;
+    }
     const auto n_quads = static_cast<std::int64_t>(quads);
 #pragma omp parallel for schedule(static) if (4 * quads >= parallel_threshold)
     for (std::int64_t k = 0; k < n_quads; ++k) {
@@ -107,6 +148,22 @@ void apply_perm_1q(std::complex<T>* psi, unsigned n_wires, unsigned wire, const 
     const unsigned bit = n_wires - 1 - wire;
     const std::uint64_t mask = std::uint64_t{1} << bit;
     const std::uint64_t pairs = std::uint64_t{1} << (n_wires - 1);
+    if (const auto* v = simd::active<T>(); v && pairs >= simd::min_groups) {
+        const ActiveSet<T> active(perm, phase, 2);
+        if (active.count == 0) return;
+        const std::uint64_t off[2] = {0, mask};
+        simd::Place from{bit, bit, {}}, to{bit, bit, {}};
+        std::complex<T> phases[2];
+        for (unsigned a = 0; a < active.count; ++a) {
+            from.off[a] = off[active.j[a]];
+            to.off[a] = off[perm[active.j[a]]];
+            phases[a] = phase[active.j[a]];
+        }
+        for_ranges(pairs, 2 * pairs >= parallel_threshold, [&](std::uint64_t b, std::uint64_t e) {
+            v->perm_1q(reals(psi), b, e, from, to, active.count, reals(phases));
+        });
+        return;
+    }
     const auto n_pairs = static_cast<std::int64_t>(pairs);
     const bool parallel = 2 * pairs >= parallel_threshold;
     const std::complex<T> p0 = phase[0], p1 = phase[1];
@@ -154,6 +211,20 @@ void apply_perm_2q(std::complex<T>* psi, unsigned n_wires, unsigned wire0, unsig
     const std::uint64_t quads = std::uint64_t{1} << (n_wires - 2);
     const auto n_quads = static_cast<std::int64_t>(quads);
     const bool parallel = 4 * quads >= parallel_threshold;
+    if (const auto* v = simd::active<T>(); v && quads >= simd::min_groups) {
+        const std::uint64_t off[4] = {0, mask1, mask0, mask0 | mask1};
+        simd::Place from{lo, hi, {}}, to{lo, hi, {}};
+        std::complex<T> phases[4];
+        for (unsigned a = 0; a < active.count; ++a) {
+            from.off[a] = off[active.j[a]];
+            to.off[a] = off[perm[active.j[a]]];
+            phases[a] = phase[active.j[a]];
+        }
+        for_ranges(quads, parallel, [&](std::uint64_t b, std::uint64_t e) {
+            v->perm_2q(reals(psi), b, e, from, to, active.count, reals(phases));
+        });
+        return;
+    }
     if (active.count == 1 && active.j[0] == 3) {  // a controlled phase or CZ: only |11> changes
         const std::complex<T> p3 = phase[3];
         const std::uint64_t both = mask0 | mask1;
@@ -193,6 +264,13 @@ void apply_controlled_1q(std::complex<T>* psi, unsigned n_wires, unsigned contro
     const std::uint64_t tmask = std::uint64_t{1} << tbit;
     const std::complex<T> m00 = m[0], m01 = m[1], m10 = m[2], m11 = m[3];
     const std::uint64_t quads = std::uint64_t{1} << (n_wires - 2);
+    if (const auto* v = simd::active<T>(); v && quads >= simd::min_groups) {
+        const simd::Place at{lo, hi, {on, on | tmask, 0, 0}};
+        for_ranges(quads, 4 * quads >= parallel_threshold, [&](std::uint64_t b, std::uint64_t e) {
+            v->controlled_1q(reals(psi), b, e, at, reals(m));
+        });
+        return;
+    }
     const auto n_quads = static_cast<std::int64_t>(quads);
 #pragma omp parallel for schedule(static) if (4 * quads >= parallel_threshold)
     for (std::int64_t k = 0; k < n_quads; ++k) {
@@ -217,10 +295,15 @@ double inner_re(const std::complex<T>* a, const std::complex<T>* b, std::uint64_
     const std::uint64_t chunks = (size + reduction_chunk - 1) / reduction_chunk;
     std::vector<double> partial(chunks);
     const auto n_chunks = static_cast<std::int64_t>(chunks);
+    const auto* const vectors = simd::active<T>();
 #pragma omp parallel for schedule(static) if (size >= parallel_threshold)
     for (std::int64_t c = 0; c < n_chunks; ++c) {
         const std::uint64_t begin = static_cast<std::uint64_t>(c) * reduction_chunk;
         const std::uint64_t end = begin + reduction_chunk < size ? begin + reduction_chunk : size;
+        if (vectors) {
+            partial[static_cast<std::size_t>(c)] = vectors->inner_re(reals(a), reals(b), begin, end);
+            continue;
+        }
         double sum = 0;
         for (std::uint64_t i = begin; i < end; ++i) {
             sum += static_cast<double>(a[i].real()) * static_cast<double>(b[i].real()) +
@@ -258,13 +341,20 @@ void transition(const std::complex<T>* bra, const std::complex<T>* ket, unsigned
     const std::uint64_t chunks = (groups + chunk - 1) / chunk;
     std::vector<double> partial(chunks * 2 * entries);
     const auto n_chunks = static_cast<std::int64_t>(chunks);
+    const auto* const vectors = groups >= simd::min_groups ? simd::active<T>() : nullptr;
+    simd::Place at{lo, hi, {0, mask0, 0, 0}};
+    if constexpr (Dim == 4) at = {lo, hi, {0, mask1, mask0, mask0 | mask1}};
 #pragma omp parallel for schedule(static) if (size >= parallel_threshold)
     for (std::int64_t c = 0; c < n_chunks; ++c) {
         const std::uint64_t begin = static_cast<std::uint64_t>(c) * chunk;
         const std::uint64_t end = begin + chunk < groups ? begin + chunk : groups;
         double re[entries] = {};
         double im[entries] = {};
-        for (std::uint64_t k = begin; k < end; ++k) {
+        if (vectors) {
+            const auto run = Dim == 2 ? vectors->transition_1q : vectors->transition_2q;
+            run(reals(bra), reals(ket), begin, end, at, diagonal, re, im);
+        }
+        for (std::uint64_t k = vectors ? end : begin; k < end; ++k) {
             std::uint64_t idx[Dim];
             if constexpr (Dim == 2) {
                 idx[0] = insert_zero_bit(k, bit0);

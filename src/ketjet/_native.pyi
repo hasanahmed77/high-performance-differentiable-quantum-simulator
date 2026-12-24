@@ -51,6 +51,12 @@ def transition_2q(
 ) -> None:
     """Write ``R`` to ``out`` as :func:`transition_1q` does, for 4x4 matrices on two wires."""
 
+def simd() -> str:
+    """Return the SIMD kernels in use: ``'avx2'``, ``'neon'`` or ``'none'``."""
+
+def set_simd(on: bool) -> None:
+    """Turn the SIMD kernels on, where the processor has them, or off."""
+
 def has_openmp() -> bool:
     """Return whether this module was built with OpenMP."""
 
