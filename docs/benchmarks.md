@@ -225,6 +225,62 @@ What they show:
 - **Noise:** the median spread between the three processes was 1.8% on the CPU and 1.4% on the GPU. Nine CPU
   cases spread by more than 5%, all of them JAX cases, with the largest 21% (`vqe-grad`, adjoint, 16 qubits).
 
+## SIMD kernels (2026-12-24, CPU)
+
+QS-705's kernels, with AVX2 and FMA, on the native runners against `lightning.qubit`, Qiskit Aer and Qulacs. The machine,
+image, library versions and setup are as in the gate fusion run below, at commit `c5a53ab`, all in complex128. The
+57-minute run's readings are 4,416 and 4,470 MHz, with 1% and 0% load. The other libraries' times are within 12% of that
+run's (median 0.3%), so the two can be compared, and no case's processes disagree by more than 25%. `default.qubit` and ketjet's NumPy
+and JAX runners don't use these kernels and weren't rerun. The full numbers are in
+`benchmarks/results/2026-12-24-simd-cpu-complex128.json`.
+
+| Benchmark | Qubits | Native, no fusion, ms | Native, fused, ms | `lightning.qubit` | Qiskit Aer | Qulacs |
+|---|---|---|---|---|---|---|
+| `gate-h` | 20 | 251 | 28.6 | 240: fused **8.4x faster** | 20: fused 1.4x slower | 244: fused **8.5x faster** |
+| `gate-rz` | 20 | 258 | 28.7 | 244: fused **8.5x faster** | 97: fused **3.4x faster** | 222: fused **7.7x faster** |
+| `gate-cnot` | 20 | 92 | 76 | 98: fused **1.3x faster** | 70: no clear difference | 85: fused **1.1x faster** |
+| `qft` | 20 | 113 | 125 | 188: fused **1.5x faster** | 144: fused **1.1x faster** | 197: fused **1.6x faster** |
+| `random` | 20 | 250 | 97 | 242: fused **2.5x faster** | 116: fused **1.2x faster** | 229: fused **2.4x faster** |
+| `vqe-grad` | 20 | 1,812 | 1,204 | 1,810: fused **1.5x faster** | no gradients | 1,845: fused **1.5x faster** |
+| `qml-batch` | 16 | 317 | 403 | 366: no clear difference | no gradients | 469: fused **1.2x faster** |
+
+![Each library's time over ketjet's, 2026-12-24, SIMD, CPU, complex128](assets/benchmarks/2026-12-24-simd-cpu-complex128-speedup.svg)
+
+![Steady-state time against qubits, 2026-12-24, SIMD, CPU, complex128](assets/benchmarks/2026-12-24-simd-cpu-complex128-time.svg)
+
+![Gradient time by method, 2026-12-24, SIMD, CPU, complex128](assets/benchmarks/2026-12-24-simd-cpu-complex128-gradients.svg)
+
+**What SIMD gains, by size.** The scalar kernels' time over the SIMD kernels', on native without fusion with 6 threads,
+and on one thread at the largest size:
+
+| Benchmark | 8 qubits | 12 | 16 | 20 | Largest size, 1 thread |
+|---|---|---|---|---|---|
+| `gate-h` | 1.02 | 2.12 | 3.10 | 1.06 | 3.14 |
+| `gate-rz` | 1.01 | 1.33 | 1.66 | 1.02 | 2.26 |
+| `gate-cnot` | 1.08 | 1.81 | 2.29 | 1.47 | 4.56 |
+| `qft` | 1.04 | 1.26 | 1.54 | 1.31 | 2.51 |
+| `random` | 1.10 | 1.74 | 2.26 | 1.14 | 3.38 |
+| `vqe-grad` | 1.03 | 1.52 | 1.79 | 1.07 | 2.17 |
+| `qml-batch` | 1.03 | 1.76 | 2.59 | | 4.52 |
+
+What it shows:
+
+- **Goal G3's `lightning.qubit` half is met on all seven benchmarks,** for the first time. Native with fusion is faster on
+  the six 20-qubit benchmarks and 1.1 times slower on `qml-batch` at 16 qubits, inside the 1.5 times G3 allows. The
+  other half, beating `default.qubit`, was met in the fusion run, by at least 4.8 times.
+- **`qml-batch` is no longer a loss, but fusion now hurts it.** Without fusion, native takes 317 ms, 1.2 times faster than
+  `lightning.qubit`; with fusion, 403. The cost table that decides what to merge was measured on the scalar kernels
+  (ADR-0010 D4). Retuning it is part of QS-806.
+- **SIMD helps while the state fits in the processor's cache.** At 20 qubits on 6 threads, reading and writing memory is the
+  limit, so most benchmarks gain little. CNOTs and controlled phases touch only part of the state, so they still gain.
+- **One thread now does much of the work of six.** `gate-cnot` at 20 qubits takes 119 ms on one thread and 92 ms on six.
+- **Still losing:** Aer is 1.4 times faster on `gate-h`. `lightning.qubit` is 1.8 times faster on `qml-batch` at 12 qubits
+  and 1.1 times faster on `vqe-grad` at 12, against native with fusion. Qulacs is faster than ketjet's native
+  backend on every benchmark up to 12 qubits, and on most at 16.
+- **Small circuits gain nothing.** Up to 8 qubits, Python's cost per gate is nearly all the time.
+- **Noise:** for the 58 cases over 20 ms, the median spread between the three processes was 1.9%, and 8 spread by more
+  than 5%. The largest was 24%, `gate-h` on native with fusion at 20 qubits.
+
 ## Gate fusion (2026-12-24, CPU)
 
 Sprint 10's demo: gate fusion on and off, on the native and JAX backends, against the same simulators as before.
