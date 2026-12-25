@@ -1,1 +1,1 @@
-{"regressions": []}
+{"regressions": [["benchmarks.NumPyAdjoint.time_gradient(12)", "graphs/branch-main/jax/machine-github-actions/python-3.13/benchmarks.NumPyAdjoint.time_gradient.json", {}, 0, 0.02490108400000679, 0.014776503000007324, [[null, 228, 0.014776503000007324, 0.02490108400000679]]], ["benchmarks.JAXState.time_state(12)", "graphs/branch-main/jax/machine-github-actions/python-3.13/benchmarks.JAXState.time_state.json", {}, 0, 0.0015555350000227008, 0.0008933555000112392, [[163, 177, 0.0008933555000112392, 0.0015555350000227008]]]]}
